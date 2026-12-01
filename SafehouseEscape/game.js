@@ -1,11 +1,11 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 8: Guard Vision and Detection
+ * Safehouse Escape — Phase 9: Stealth and Hiding System
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
- * - Obstacle-aware guard patrols, directional sprites, vision cones & detection
+ * - Obstacle-aware guard patrols, vision cones, crouching & hiding
  * - Raycast-occluded cameras and moving hazards
  * - Countdown timer, scoring, level unlocking, and Win/Game Over/Victory UI
  */
@@ -22,6 +22,19 @@ const PLAYER_HITBOX_SIZE = 22;
 const PLAYER_RADIUS = PLAYER_HITBOX_SIZE / 2;
 const GUARD_RADIUS = 12;
 const GUARD_VISION_FOV = 0.62;
+const CROUCH_SPEED_MULTIPLIER = 0.45;
+const CROUCH_VISION_RANGE_MULTIPLIER = 0.7;
+const HIDE_INTERACTION_RANGE = 58;
+const HIDEABLE_OBSTACLE_TYPES = new Set([
+  "crate",
+  "box",
+  "cabinet",
+  "shelf",
+  "desk",
+  "table",
+  "sofa",
+  "chair"
+]);
 
 const DEFAULT_PLAYER_SPEED = 180;
 const MIN_PLAYER_SPEED = 80;
@@ -747,7 +760,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 6: Security Guard System",
+  phase: "Phase 9: Stealth and Hiding System",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
@@ -778,6 +791,9 @@ const player = {
   facing: "down",
   isMoving: false,
   isSneaking: false,
+  isCrouching: false,
+  isHidden: false,
+  hideObjectId: null,
   animTimer: 0,
   animFrame: 0
 };
@@ -794,6 +810,8 @@ const hudElements = {
   level: null,
   status: null,
   detection: null,
+  stealth: null,
+  hiding: null,
   score: null,
   timer: null,
   resolutionInfo: null,
@@ -886,6 +904,40 @@ function setHudTone(el, cls) {
 }
 
 /**
+ * Find the closest usable hiding object within interaction range.
+ * @returns {Object|null}
+ */
+function findNearbyHidingObject() {
+  const playerX = player.x + player.width / 2;
+  const playerY = player.y + player.height / 2;
+  let closest = null;
+  let closestDistance = HIDE_INTERACTION_RANGE;
+
+  for (const obstacle of levelData.obstacles) {
+    if (!obstacle.solid || !HIDEABLE_OBSTACLE_TYPES.has(obstacle.type)) {
+      continue;
+    }
+
+    const nearestX = Math.max(
+      obstacle.hitbox.x,
+      Math.min(obstacle.hitbox.x + obstacle.hitbox.width, playerX)
+    );
+    const nearestY = Math.max(
+      obstacle.hitbox.y,
+      Math.min(obstacle.hitbox.y + obstacle.hitbox.height, playerY)
+    );
+    const distance = Math.hypot(playerX - nearestX, playerY - nearestY);
+
+    if (distance <= closestDistance) {
+      closest = obstacle;
+      closestDistance = distance;
+    }
+  }
+
+  return closest;
+}
+
+/**
  * Sync the HTML HUD bar and level selector buttons with gameState.
  */
 function updateHUD() {
@@ -923,6 +975,39 @@ function updateHUD() {
       setHudTone(hudElements.detection, "status-caution");
     } else {
       setHudTone(hudElements.detection, "status-safe");
+    }
+  }
+
+  if (hudElements.stealth) {
+    if (player.isHidden) {
+      hudElements.stealth.textContent = "HIDDEN";
+      setHudTone(hudElements.stealth, "status-safe");
+    } else if (player.isCrouching) {
+      hudElements.stealth.textContent = "CROUCHED";
+      setHudTone(hudElements.stealth, "status-safe");
+    } else if (player.isSneaking) {
+      hudElements.stealth.textContent = "SNEAKING";
+      setHudTone(hudElements.stealth, "status-caution");
+    } else {
+      hudElements.stealth.textContent = "EXPOSED";
+      setHudTone(hudElements.stealth, "status-alert");
+    }
+  }
+
+  if (hudElements.hiding) {
+    const nearbyCover = player.isHidden ? null : findNearbyHidingObject();
+    if (player.isHidden) {
+      hudElements.hiding.textContent = "E: EXIT";
+      hudElements.hiding.title = "Press E to leave cover";
+      setHudTone(hudElements.hiding, "status-safe");
+    } else if (nearbyCover) {
+      hudElements.hiding.textContent = "E: HIDE";
+      hudElements.hiding.title = `Hide near ${nearbyCover.label || nearbyCover.type}`;
+      setHudTone(hudElements.hiding, "status-caution");
+    } else {
+      hudElements.hiding.textContent = "NO COVER NEARBY";
+      hudElements.hiding.title = "Move next to a crate or piece of furniture";
+      setHudTone(hudElements.hiding, "status-safe");
     }
   }
 
@@ -1500,10 +1585,19 @@ function drawSpriteEntity(context, sheet, entity) {
   const sy = row * CHARACTER_SPRITE_SIZE;
 
   const dx = Math.round(entity.x - (CHARACTER_SPRITE_SIZE - entity.width) / 2);
-  const dy = Math.round(entity.y - (CHARACTER_SPRITE_SIZE - entity.height) / 2 - 2);
+  const spriteHeight = entity.isCrouching
+    ? Math.round(CHARACTER_SPRITE_SIZE * 0.78)
+    : CHARACTER_SPRITE_SIZE;
+  const dy = entity.isCrouching
+    ? Math.round(entity.y + entity.height - spriteHeight - 2)
+    : Math.round(entity.y - (CHARACTER_SPRITE_SIZE - entity.height) / 2 - 2);
 
+  context.save();
+  if (entity.isHidden) {
+    context.globalAlpha = 0.45;
+  }
   context.fillStyle = "rgba(5, 8, 14, 0.45)";
-  context.fillRect(dx + 6, dy + CHARACTER_SPRITE_SIZE - 5, CHARACTER_SPRITE_SIZE - 12, 4);
+  context.fillRect(dx + 6, dy + spriteHeight - 5, CHARACTER_SPRITE_SIZE - 12, 4);
 
   context.drawImage(
     sheet,
@@ -1514,8 +1608,24 @@ function drawSpriteEntity(context, sheet, entity) {
     dx,
     dy,
     CHARACTER_SPRITE_SIZE,
-    CHARACTER_SPRITE_SIZE
+    spriteHeight
   );
+  context.restore();
+
+  if (entity.isHidden) {
+    const labelX = Math.round(entity.x + entity.width / 2);
+    const labelY = Math.round(entity.y - 9);
+    context.fillStyle = "rgba(6, 78, 59, 0.94)";
+    context.fillRect(labelX - 25, labelY - 10, 50, 13);
+    context.strokeStyle = PALETTE.emeraldBright;
+    context.lineWidth = 1;
+    context.strokeRect(labelX - 24.5, labelY - 9.5, 49, 12);
+    context.fillStyle = "#ecfdf5";
+    context.font = "700 8px Consolas, 'Courier New', monospace";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText("HIDDEN", labelX, labelY - 3);
+  }
 }
 
 /**
@@ -2047,6 +2157,48 @@ function getMovementInput() {
 }
 
 /**
+ * Toggle crouching while keeping the player in place if currently hidden.
+ */
+function toggleCrouch() {
+  if (gameState.playState !== "PLAYING" || player.isHidden) {
+    return;
+  }
+  player.isCrouching = !player.isCrouching;
+  updateHUD();
+}
+
+/**
+ * Enter or leave cover using the nearest designated hiding object.
+ */
+function toggleHiding() {
+  if (gameState.playState !== "PLAYING") {
+    return;
+  }
+
+  if (player.isHidden) {
+    player.isHidden = false;
+    player.hideObjectId = null;
+    updateHUD();
+    return;
+  }
+
+  const cover = findNearbyHidingObject();
+  if (!cover) {
+    updateHUD();
+    return;
+  }
+
+  player.isHidden = true;
+  player.isCrouching = true;
+  player.hideObjectId = cover.id;
+  player.vx = 0;
+  player.vy = 0;
+  player.isMoving = false;
+  player.animFrame = 0;
+  updateHUD();
+}
+
+/**
  * Move the player in safe sub-steps while resolving wall/obstacle collisions.
  * @param {number} deltaX
  * @param {number} deltaY
@@ -2090,10 +2242,28 @@ function updatePlayer(deltaSeconds) {
   const { dirX, dirY, isSneaking } = getMovementInput();
   const hasInput = dirX !== 0 || dirY !== 0;
 
+  if (player.isHidden && hasInput) {
+    player.isHidden = false;
+    player.hideObjectId = null;
+  }
+
   player.isSneaking = isSneaking;
-  const activeSpeed = isSneaking
-    ? player.baseSpeed * player.sneakMultiplier
-    : player.baseSpeed;
+  if (player.isHidden) {
+    player.vx = 0;
+    player.vy = 0;
+    player.isMoving = false;
+    player.animTimer += deltaSeconds;
+    player.animFrame = Math.floor(player.animTimer / 0.45) % 2;
+    return;
+  }
+
+  let activeSpeed = player.baseSpeed;
+  if (isSneaking) {
+    activeSpeed *= player.sneakMultiplier;
+  }
+  if (player.isCrouching) {
+    activeSpeed *= CROUCH_SPEED_MULTIPLIER;
+  }
 
   const targetVx = dirX * activeSpeed;
   const targetVy = dirY * activeSpeed;
@@ -2473,6 +2643,12 @@ function updateGuards(deltaSeconds) {
       return;
     }
 
+    if (player.isHidden) {
+      guard.alertLevel = Math.max(0, guard.alertLevel - 1.8 * deltaSeconds);
+      maxAlert = Math.max(maxAlert, guard.alertLevel);
+      continue;
+    }
+
     // 2. Guard awareness & flashlight cone detection
     const distToPlayer = Math.hypot(playerCircle.x - gx, playerCircle.y - gy);
     if (distToPlayer < 145) {
@@ -2481,13 +2657,16 @@ function updateGuards(deltaSeconds) {
 
     const facingAngle = DIRECTION_ANGLES[guard.facing] ?? 0;
     const angleToPlayer = Math.atan2(playerCircle.y - gy, playerCircle.x - gx);
+    const detectionRange =
+      guard.visionRange * (player.isCrouching ? CROUCH_VISION_RANGE_MULTIPLIER : 1);
     const inCone =
-      distToPlayer <= guard.visionRange &&
+      distToPlayer <= detectionRange &&
       angleDiff(angleToPlayer, facingAngle) <= GUARD_VISION_FOV / 2 &&
       hasLineOfSight(gx, gy, playerCircle.x, playerCircle.y, true);
 
     if (inCone) {
-      const fillRate = player.isSneaking ? 0.95 : 1.75;
+      const fillRate =
+        (player.isSneaking ? 0.95 : 1.75) * (player.isCrouching ? 0.7 : 1);
       guard.alertLevel = Math.min(1, guard.alertLevel + fillRate * deltaSeconds);
       if (guard.alertLevel >= 1) {
         gameState.detectionStatus = "DETECTED";
@@ -2778,6 +2957,10 @@ function loadLevel(levelIndex) {
   player.vy = 0;
   player.facing = "down";
   player.isMoving = false;
+  player.isSneaking = false;
+  player.isCrouching = false;
+  player.isHidden = false;
+  player.hideObjectId = null;
   player.animTimer = 0;
   player.animFrame = 0;
   resolvePlayerCollisions();
@@ -2961,6 +3144,14 @@ function handleKeyEvent(event, isPressed) {
       loadLevel(gameState.currentLevelIndex);
       return;
     }
+    if (code === "KeyC") {
+      toggleCrouch();
+      return;
+    }
+    if (code === "KeyE") {
+      toggleHiding();
+      return;
+    }
 
     if (code === "Minus" || code === "NumpadSubtract" || code === "BracketLeft") {
       adjustPlayerSpeed(-PLAYER_SPEED_STEP);
@@ -3142,6 +3333,8 @@ function init() {
   hudElements.level = document.getElementById("hudLevel");
   hudElements.status = document.getElementById("hudStatus");
   hudElements.detection = document.getElementById("hudDetection");
+  hudElements.stealth = document.getElementById("hudStealth");
+  hudElements.hiding = document.getElementById("hudHiding");
   hudElements.score = document.getElementById("hudScore");
   hudElements.timer = document.getElementById("hudTimer");
   hudElements.resolutionInfo = document.getElementById("resolutionInfo");
@@ -3167,7 +3360,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 6 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 9 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);

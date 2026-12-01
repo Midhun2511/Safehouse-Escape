@@ -1,5 +1,5 @@
 /* =========================================================
-   Safehouse Escape — Phase 6 Stylesheet
+   Safehouse Escape — Phase 9 Stylesheet
    5-Level Stealth Escape Game on a 960x600 Pixel-Art Canvas
    ========================================================= */
 
@@ -187,7 +187,7 @@ body {
 /* HUD Bar */
 .hud-bar {
   display: grid;
-  grid-template-columns: 1.55fr repeat(4, minmax(0, 1fr));
+  grid-template-columns: 1.55fr repeat(6, minmax(0, 1fr));
   gap: 8px;
   background-color: var(--bg-panel-alt);
   border: 1px solid var(--border-subtle);
