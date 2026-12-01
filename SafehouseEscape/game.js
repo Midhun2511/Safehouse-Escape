@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 14: HUD and Game State Tracking
+ * Safehouse Escape — Phase 15: Timer and Scoring
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
@@ -871,7 +871,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 14: HUD and Game State Tracking",
+  phase: "Phase 15: Timer and Scoring",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
@@ -3009,21 +3009,10 @@ function loadProgress() {
     }
     if (parsed.levelBestScores && typeof parsed.levelBestScores === "object") {
       gameState.levelBestScores = parsed.levelBestScores;
-      recomputeTotalScore();
     }
   } catch (err) {
     // Fallback cleanly to fresh progress
   }
-}
-
-/**
- * Sum the best scores achieved across all completed levels.
- */
-function recomputeTotalScore() {
-  gameState.totalScore = Object.values(gameState.levelBestScores).reduce(
-    (sum, val) => sum + (Number(val) || 0),
-    0
-  );
 }
 
 /**
@@ -3073,16 +3062,21 @@ function completeCurrentLevel() {
   if (gameState.playState !== "PLAYING") return;
 
   const cfg = levelData.config;
-  const timeBonus = Math.floor(gameState.timeRemaining * 15);
+  const timeBonus = Math.floor(Math.max(0, gameState.timeRemaining) * 15);
   const stealthBonus = gameState.detectionLevel < 0.25 ? 200 : 0;
   const levelScore = 500 + cfg.id * 250 + timeBonus + stealthBonus;
 
   gameState.completedLevels.add(cfg.id);
+  gameState.totalScore += levelScore;
   gameState.levelBestScores[cfg.id] = Math.max(
     gameState.levelBestScores[cfg.id] || 0,
     levelScore
   );
-  recomputeTotalScore();
+  const runningScoreLabel = cfg.id === LEVEL_CONFIGS.length ? "Final Score" : "Cumulative Score";
+  const scoreStatsHtml =
+    `<span>Escape Award: <strong>+${levelScore}</strong></span>` +
+    `<span>Time Bonus: <strong>+${timeBonus}</strong></span>` +
+    `<span>${runningScoreLabel}: <strong>${gameState.totalScore}</strong></span>`;
 
   if (cfg.id < LEVEL_CONFIGS.length) {
     gameState.unlockedLevel = Math.max(gameState.unlockedLevel, cfg.id + 1);
@@ -3096,7 +3090,7 @@ function completeCurrentLevel() {
       `LEVEL ${cfg.id} COMPLETE`,
       cfg.name,
       `Extraction reached! Level ${cfg.id + 1} is now unlocked.`,
-      `<span>Level Score: <strong>+${levelScore}</strong></span><span>Total: <strong>${gameState.totalScore}</strong></span>`
+      scoreStatsHtml
     );
   } else {
     gameState.playState = "VICTORY";
@@ -3109,9 +3103,17 @@ function completeCurrentLevel() {
       "MISSION ACCOMPLISHED",
       "Final Victory!",
       "You bypassed every guard, camera, and hazard to escape all 5 safehouse levels!",
-      `<span>Final Level: <strong>+${levelScore}</strong></span><span>Total Score: <strong>${gameState.totalScore}</strong></span>`
+      scoreStatsHtml
     );
   }
+}
+
+/**
+ * Begin a fresh run while retaining unlocked levels and saved per-level records.
+ */
+function startNewGame() {
+  gameState.totalScore = 0;
+  loadLevel(0);
 }
 
 /**
@@ -3468,7 +3470,7 @@ function bindInputListeners() {
   if (hudElements.btnOverlayRestart) {
     hudElements.btnOverlayRestart.addEventListener("click", () => {
       if (gameState.playState === "VICTORY") {
-        loadLevel(0);
+        startNewGame();
       } else {
         loadLevel(gameState.currentLevelIndex);
       }
@@ -3604,7 +3606,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 14 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 15 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);
