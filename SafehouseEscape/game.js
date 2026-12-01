@@ -265,7 +265,7 @@ const LEVEL_CONFIGS = [
   {
     id: 2,
     name: "Guarded Corridor",
-    subtitle: "3 Guards • 2 Cameras • Faster Patrols",
+    subtitle: "3 Guards • 2 Cameras • 2 Moving Hazards",
     timeLimit: 80,
     map: [
       "########################",
@@ -369,7 +369,26 @@ const LEVEL_CONFIGS = [
         fov: 0.52
       }
     ],
-    hazards: []
+    hazards: [
+      {
+        id: "haz2_horizontal",
+        speed: 116,
+        radius: 12,
+        waypoints: [
+          { col: 4, row: 7 },
+          { col: 13, row: 7 }
+        ]
+      },
+      {
+        id: "haz2_vertical",
+        speed: 96,
+        radius: 12,
+        waypoints: [
+          { col: 4, row: 9 },
+          { col: 4, row: 7 }
+        ]
+      }
+    ]
   },
   {
     id: 3,
