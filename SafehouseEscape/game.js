@@ -1,13 +1,9 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 17: Audio System
- * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
- * delta-time movement, spatial-grid collision, wall sliding) and adds:
- * - 5 unique playable levels with increasing difficulty
- * - Obstacle-aware guard patrols, vision cones, crouching & hiding
- * - Sweeping, obstacle-occluded security cameras and moving hazards
- * - Countdown timer, scoring, level unlocking, and Win/Game Over/Victory UI
+ * Safehouse Escape — Phase 18: Graphics and Animation
+ * Preserves existing gameplay while refining directional sprite sheets, cached
+ * building textures, camera animation, vision lighting, and escape/detection effects.
  */
 
 const CANVAS_WIDTH = 960;
@@ -93,6 +89,8 @@ const PALETTE = Object.freeze({
   corridorA: "#1b2433",
   corridorB: "#18202e",
   corridorSeam: "#121824",
+  floorWear: "rgba(148, 163, 184, 0.12)",
+  floorLight: "rgba(203, 213, 225, 0.09)",
 
   entryA: "#1d2a3d",
   entryB: "#192536",
@@ -149,14 +147,18 @@ const PALETTE = Object.freeze({
 
 const PLAYER_SPRITE_THEME = Object.freeze({
   outline: "#071124",
-  dark: "#1e3a8a",
-  mid: "#2563eb",
-  light: "#60a5fa",
-  trim: "#3b82f6",
-  visor: "#bae6fd",
+  dark: "#123047",
+  mid: "#1e6470",
+  light: "#65b8c5",
+  trim: "#278e9b",
+  visor: "#a5f3fc",
   glint: "#ffffff",
   boot: "#0f172a",
-  led: "#38bdf8"
+  led: "#38bdf8",
+  strap: "#0e3c50",
+  pack: "#164e63",
+  packLight: "#22a0aa",
+  badge: "#d1fae5"
 });
 
 const GUARD_SPRITE_THEME = Object.freeze({
@@ -168,7 +170,11 @@ const GUARD_SPRITE_THEME = Object.freeze({
   visor: "#fde047",
   glint: "#fef9c3",
   boot: "#111827",
-  led: "#f59e0b"
+  led: "#f59e0b",
+  strap: "#5b1719",
+  pack: "#7f1d1d",
+  packLight: "#b91c1c",
+  badge: "#fbbf24"
 });
 
 /**
@@ -885,7 +891,9 @@ const gameState = {
   cameraStatus: "NO CAMERAS",
   elapsedSeconds: 0,
   lastTimestamp: 0,
-  pulseTime: 0
+  pulseTime: 0,
+  detectionFlash: 0,
+  escapePulse: 0
 };
 
 // Track distinct physical key codes so OS key-repeat or multi-key combos never cause bugs
@@ -1620,6 +1628,17 @@ function drawFloorTile(context, col, row, tile) {
     }
   }
 
+  if ([TILE_TYPES.CORRIDOR, TILE_TYPES.STORAGE, TILE_TYPES.SECURITY].includes(tile)) {
+    const wearX = (col * 11 + row * 7) % 17;
+    const wearY = (col * 5 + row * 9) % 17;
+    if (hash % 2 === 0) {
+      px(context, ox, oy, wearX, wearY, 2, 1, PALETTE.floorWear);
+    }
+    if (hash === 3) {
+      px(context, ox, oy, (wearX + 6) % 18, (wearY + 4) % 18, 1, 1, PALETTE.floorLight);
+    }
+  }
+
   const left = getTile(col - 1, row);
   const right = getTile(col + 1, row);
   const up = getTile(col, row - 1);
@@ -1673,6 +1692,10 @@ function drawWallTile(context, col, row) {
     px(context, ox, oy, 0, 14, 20, 5, PALETTE.wallFace);
     px(context, ox, oy, 2, 16, 6, 1, PALETTE.wallFaceTrim);
     px(context, ox, oy, 12, 16, 6, 1, PALETTE.wallFaceTrim);
+    if ((col + row) % 2 === 0) {
+      px(context, ox, oy, 3, 14, 1, 1, "#94a3b8");
+      px(context, ox, oy, 16, 14, 1, 1, "#94a3b8");
+    }
     px(context, ox, oy, 0, 19, 20, 1, PALETTE.outline);
 
     if (row + 1 < GRID_ROWS) {
@@ -1863,6 +1886,26 @@ function drawRoomLabels(context) {
 }
 
 /**
+ * Apply cached ambient shading to the static building layer.
+ * @param {CanvasRenderingContext2D} context
+ */
+function drawStaticLighting(context) {
+  const vignette = context.createRadialGradient(
+    CANVAS_WIDTH / 2,
+    CANVAS_HEIGHT / 2,
+    CANVAS_HEIGHT * 0.18,
+    CANVAS_WIDTH / 2,
+    CANVAS_HEIGHT / 2,
+    CANVAS_WIDTH * 0.68
+  );
+  vignette.addColorStop(0, "rgba(3, 8, 18, 0)");
+  vignette.addColorStop(0.7, "rgba(3, 8, 18, 0.08)");
+  vignette.addColorStop(1, "rgba(3, 8, 18, 0.38)");
+  context.fillStyle = vignette;
+  context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+}
+
+/**
  * Pre-render the static building floor, walls, room labels, and obstacles for the active level.
  */
 function buildStaticLayer() {
@@ -1899,6 +1942,8 @@ function buildStaticLayer() {
   for (const obs of levelData.obstacles) {
     drawObstacle(sctx, obs);
   }
+
+  drawStaticLighting(sctx);
 }
 
 /**
@@ -1939,9 +1984,13 @@ function drawCharacterSpriteFrame(sctx, ox, oy, dir, frameCol, theme) {
     if (facingDown) {
       spx(sctx, ox, oy, 6, 9 + bob, 4, 3, theme.dark);
       spx(sctx, ox, oy, 7, 10 + bob, 2, 1, theme.light);
+      spx(sctx, ox, oy, 5, 8 + bob, 1, 2, theme.light);
+      spx(sctx, ox, oy, 10, 8 + bob, 1, 2, theme.light);
+      spx(sctx, ox, oy, 7, 9 + bob, 2, 1, theme.badge);
     } else {
-      spx(sctx, ox, oy, 5, 8 + bob, 6, 4, theme.dark);
-      spx(sctx, ox, oy, 6, 9 + bob, 4, 2, theme.trim);
+      spx(sctx, ox, oy, 5, 8 + bob, 6, 4, theme.pack);
+      spx(sctx, ox, oy, 6, 9 + bob, 4, 2, theme.packLight);
+      spx(sctx, ox, oy, 7, 10 + bob, 2, 1, theme.strap);
       spx(sctx, ox, oy, 9, 9 + bob, 1, 1, theme.led);
     }
 
@@ -1968,6 +2017,9 @@ function drawCharacterSpriteFrame(sctx, ox, oy, dir, frameCol, theme) {
   spx(sctx, ox, oy, 5, 8 + bob, 6, 4, theme.mid, mirror);
   spx(sctx, ox, oy, 9, 8 + bob, 3, 4, theme.dark, mirror);
   spx(sctx, ox, oy, 11, 9 + bob, 1, 1, theme.led, mirror);
+  spx(sctx, ox, oy, 5, 8 + bob, 1, 3, theme.light, mirror);
+  spx(sctx, ox, oy, 8, 10 + bob, 3, 1, theme.strap, mirror);
+  spx(sctx, ox, oy, 9, 9 + bob, 1, 1, theme.badge, mirror);
 
   const armX = strideA ? 5 : strideB ? 7 : 6;
   spx(sctx, ox, oy, armX, 8 + bob, 3, 4, theme.outline, mirror);
@@ -2098,6 +2150,30 @@ function drawSafeExit(context, pulseTime) {
 }
 
 /**
+ * Add a restrained light pool around the player without changing gameplay visibility checks.
+ * @param {CanvasRenderingContext2D} context
+ */
+function drawDynamicLighting(context) {
+  const radius = 150;
+  const cx = player.x + player.width / 2;
+  const cy = player.y + player.height / 2;
+  const glowColor = gameState.detectionLevel > 0.55
+    ? "rgba(248, 113, 113, 0.2)"
+    : player.isHidden
+      ? "rgba(52, 211, 153, 0.1)"
+      : "rgba(56, 189, 248, 0.18)";
+  const glow = context.createRadialGradient(cx, cy, 0, cx, cy, radius);
+  glow.addColorStop(0, glowColor);
+  glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+
+  context.save();
+  context.globalCompositeOperation = "screen";
+  context.fillStyle = glow;
+  context.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+  context.restore();
+}
+
+/**
  * Draw a sprite sheet character (player or guard) at its top-left hitbox position.
  * @param {CanvasRenderingContext2D} context
  * @param {HTMLCanvasElement} sheet
@@ -2126,7 +2202,17 @@ function drawSpriteEntity(context, sheet, entity) {
     context.globalAlpha = 0.45;
   }
   context.fillStyle = "rgba(5, 8, 14, 0.45)";
-  context.fillRect(dx + 6, dy + spriteHeight - 5, CHARACTER_SPRITE_SIZE - 12, 4);
+  context.beginPath();
+  context.ellipse(
+    dx + CHARACTER_SPRITE_SIZE / 2,
+    dy + spriteHeight - 3,
+    CHARACTER_SPRITE_SIZE * 0.29,
+    3,
+    0,
+    0,
+    Math.PI * 2
+  );
+  context.fill();
 
   context.drawImage(
     sheet,
@@ -2288,24 +2374,43 @@ function angleDiff(a, b) {
  * @param {string} strokeStyle
  */
 function drawVisionCone(context, ox, oy, centerAngle, fov, range, fillStyle, strokeStyle) {
-  const rayCount = 22;
+  const rayCount = 20;
   const startAngle = centerAngle - fov / 2;
-
-  context.save();
-  context.beginPath();
-  context.moveTo(ox, oy);
+  const rayPoints = [];
 
   for (let i = 0; i <= rayCount; i++) {
     const a = startAngle + (fov * i) / rayCount;
     const hit = castVisionRay(ox, oy, a, range, true);
-    context.lineTo(hit.x, hit.y);
+    rayPoints.push(hit);
   }
 
-  context.closePath();
+  const traceCone = () => {
+    context.beginPath();
+    context.moveTo(ox, oy);
+    for (const point of rayPoints) {
+      context.lineTo(point.x, point.y);
+    }
+    context.closePath();
+  };
+
+  context.save();
+  traceCone();
   context.fillStyle = fillStyle;
   context.fill();
+  context.save();
+  context.clip();
+  const beamGlow = context.createRadialGradient(ox, oy, 0, ox, oy, range);
+  beamGlow.addColorStop(0, "rgba(255, 255, 255, 0.12)");
+  beamGlow.addColorStop(1, "rgba(255, 255, 255, 0)");
+  context.globalCompositeOperation = "screen";
+  context.fillStyle = beamGlow;
+  context.fillRect(ox - range, oy - range, range * 2, range * 2);
+  context.restore();
+
+  traceCone();
   context.strokeStyle = strokeStyle;
-  context.lineWidth = 1;
+  context.lineWidth = 1.25;
+  context.lineJoin = "round";
   context.stroke();
   context.restore();
 }
@@ -2333,8 +2438,18 @@ function drawCameras(context) {
     context.fillRect(-7, -6, 15, 12);
     context.fillStyle = PALETTE.metalMid;
     context.fillRect(-5, -4, 11, 8);
+    const lensPulse = 0.55 + 0.45 * Math.sin(cam.sweepPhase * 3);
+    context.strokeStyle = cam.triggered
+      ? `rgba(248, 113, 113, ${0.5 + lensPulse * 0.45})`
+      : `rgba(253, 224, 71, ${0.35 + lensPulse * 0.5})`;
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.arc(5, 0, 4 + lensPulse, 0, Math.PI * 2);
+    context.stroke();
     context.fillStyle = cam.triggered ? PALETTE.redBright : "#fde047";
-    context.fillRect(4, -2, 3, 4);
+    context.fillRect(4, -2, 4, 4);
+    context.fillStyle = "#fff7cc";
+    context.fillRect(5, -1, 1, 2);
     context.restore();
   }
 }
@@ -3387,6 +3502,7 @@ function hideOverlay() {
  */
 function completeCurrentLevel() {
   if (gameState.playState !== "PLAYING") return;
+  gameState.escapePulse = 1;
   playEscapeSuccessSound();
 
   const cfg = levelData.config;
@@ -3455,6 +3571,7 @@ function triggerGameOver(reason) {
     playDetectionAlarm();
   }
   playFailureSound();
+  gameState.detectionFlash = 1;
   gameState.playState = "GAME_OVER";
   gameState.missionMessage = reason;
   clearInputState();
@@ -3484,6 +3601,8 @@ function loadLevel(levelIndex) {
   gameState.detectionLevel = 0;
   gameState.detectionStatus = "UNDETECTED";
   gameState.cameraStatus = cfg.cameras.length > 0 ? "CLEAR" : "NO CAMERAS";
+  gameState.detectionFlash = 0;
+  gameState.escapePulse = 0;
   audioState.playerFootstepTimer = 0;
   audioState.guardFootstepTimer = 0;
 
@@ -3996,6 +4115,8 @@ function bindInputListeners() {
 function update(deltaSeconds) {
   gameState.elapsedSeconds += deltaSeconds;
   gameState.pulseTime += deltaSeconds;
+  gameState.detectionFlash = Math.max(0, gameState.detectionFlash - deltaSeconds * 1.8);
+  gameState.escapePulse = Math.max(0, gameState.escapePulse - deltaSeconds * 0.8);
 
   if (gameState.playState !== "PLAYING") {
     updateHUD();
@@ -4025,6 +4146,34 @@ function update(deltaSeconds) {
 }
 
 /**
+ * Draw short-lived screen feedback for detection and successful extraction.
+ * @param {CanvasRenderingContext2D} context
+ */
+function drawVisualEffects(context) {
+  if (gameState.detectionFlash > 0) {
+    const alpha = gameState.detectionFlash * 0.13;
+    context.fillStyle = `rgba(239, 68, 68, ${alpha.toFixed(3)})`;
+    context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    context.strokeStyle = `rgba(248, 113, 113, ${(gameState.detectionFlash * 0.8).toFixed(3)})`;
+    context.lineWidth = 5;
+    context.strokeRect(3, 3, CANVAS_WIDTH - 6, CANVAS_HEIGHT - 6);
+  }
+
+  if (gameState.escapePulse > 0) {
+    const exit = levelData.safeExit;
+    const progress = 1 - gameState.escapePulse;
+    const radius = 24 + progress * 150;
+    const cx = exit.x + exit.width / 2;
+    const cy = exit.y + exit.height / 2;
+    context.strokeStyle = `rgba(52, 211, 153, ${(gameState.escapePulse * 0.9).toFixed(3)})`;
+    context.lineWidth = 4 - progress * 2;
+    context.beginPath();
+    context.arc(cx, cy, radius, 0, Math.PI * 2);
+    context.stroke();
+  }
+}
+
+/**
  * Render the active level floor, start/exit markers, cameras, hazards, guards, and player.
  * @param {CanvasRenderingContext2D} context
  */
@@ -4036,12 +4185,14 @@ function render(context) {
     context.drawImage(staticLayerCanvas, 0, 0);
   }
 
+  drawDynamicLighting(context);
   drawPlayerStart(context, gameState.pulseTime);
   drawSafeExit(context, gameState.pulseTime);
   drawCameras(context);
   drawHazards(context, gameState.pulseTime);
   drawGuards(context);
   drawSpriteEntity(context, playerSpriteSheet, player);
+  drawVisualEffects(context);
 }
 
 /**
