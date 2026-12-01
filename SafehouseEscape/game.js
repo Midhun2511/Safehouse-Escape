@@ -1,12 +1,12 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 6: Security Guard System + Five-Level Expansion
+ * Safehouse Escape — Phase 8: Guard Vision and Detection
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
- * - Security guard patrol AI, directional sprites & walk cycles
- * - Raycast-occluded security cameras & moving hazards
+ * - Obstacle-aware guard patrols, directional sprites, vision cones & detection
+ * - Raycast-occluded cameras and moving hazards
  * - Countdown timer, scoring, level unlocking, and Win/Game Over/Victory UI
  */
 
@@ -21,6 +21,7 @@ const CHARACTER_SPRITE_SIZE = 32; // 16x16 virtual pixels * PX
 const PLAYER_HITBOX_SIZE = 22;
 const PLAYER_RADIUS = PLAYER_HITBOX_SIZE / 2;
 const GUARD_RADIUS = 12;
+const GUARD_VISION_FOV = 0.62;
 
 const DEFAULT_PLAYER_SPEED = 180;
 const MIN_PLAYER_SPEED = 80;
@@ -65,8 +66,6 @@ const TILE_TYPES = Object.freeze({
   ENTRY: "+",
   EXTRACTION: "="
 });
-
-const OPAQUE_OBSTACLES = new Set(["crate", "box", "cabinet", "shelf"]);
 
 const PALETTE = Object.freeze({
   outline: "#0a0f18",
@@ -1520,7 +1519,7 @@ function drawSpriteEntity(context, sheet, entity) {
 }
 
 /**
- * Check whether world point (wx, wy) is blocked by a wall or opaque cover obstacle.
+ * Check whether a world point is blocked by a wall or solid obstacle.
  * @param {number} wx
  * @param {number} wy
  * @param {boolean} blockByCover
@@ -1543,10 +1542,17 @@ function isPointOccluding(wx, wy, blockByCover = true) {
   }
 
   for (const obs of gridRow[col]) {
-    if (!OPAQUE_OBSTACLES.has(obs.type)) {
+    if (!obs.solid) {
       continue;
     }
-    if (
+
+    if (obs.shape === "circle" && obs.circle) {
+      const dx = wx - obs.circle.x;
+      const dy = wy - obs.circle.y;
+      if (dx * dx + dy * dy <= obs.circle.radius * obs.circle.radius) {
+        return true;
+      }
+    } else if (
       wx >= obs.hitbox.x &&
       wx <= obs.hitbox.x + obs.hitbox.width &&
       wy >= obs.hitbox.y &&
@@ -1752,10 +1758,10 @@ function drawGuards(context) {
       gx,
       gy,
       angle,
-      0.62,
+      GUARD_VISION_FOV,
       guard.visionRange,
-      alertActive ? "rgba(245, 158, 11, 0.24)" : "rgba(250, 204, 21, 0.11)",
-      alertActive ? "rgba(245, 158, 11, 0.55)" : "rgba(250, 204, 21, 0.25)"
+      alertActive ? "rgba(239, 68, 68, 0.24)" : "rgba(239, 68, 68, 0.11)",
+      alertActive ? "rgba(248, 113, 113, 0.65)" : "rgba(248, 113, 113, 0.3)"
     );
 
     drawSpriteEntity(context, guardSpriteSheet, guard);
@@ -2477,7 +2483,7 @@ function updateGuards(deltaSeconds) {
     const angleToPlayer = Math.atan2(playerCircle.y - gy, playerCircle.x - gx);
     const inCone =
       distToPlayer <= guard.visionRange &&
-      angleDiff(angleToPlayer, facingAngle) <= 0.31 &&
+      angleDiff(angleToPlayer, facingAngle) <= GUARD_VISION_FOV / 2 &&
       hasLineOfSight(gx, gy, playerCircle.x, playerCircle.y, true);
 
     if (inCone) {
