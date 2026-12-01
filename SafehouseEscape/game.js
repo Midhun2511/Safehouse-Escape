@@ -2162,6 +2162,268 @@ function advancePatrolEntity(entity, deltaSeconds) {
 }
 
 /**
+ * Check whether a guard-sized rectangle can occupy a position without touching walls or solid props.
+ * @param {Object} guard
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+function isGuardPositionClear(guard, x, y) {
+  const bounds = {
+    x,
+    y,
+    width: guard.width,
+    height: guard.height
+  };
+
+  if (
+    x < BUILDING_BOUNDS.minX ||
+    y < BUILDING_BOUNDS.minY ||
+    x + guard.width > BUILDING_BOUNDS.maxX ||
+    y + guard.height > BUILDING_BOUNDS.maxY
+  ) {
+    return false;
+  }
+
+  const leftCol = Math.floor(x / GRID_SIZE);
+  const rightCol = Math.floor((x + guard.width - COLLISION_EPSILON) / GRID_SIZE);
+  const topRow = Math.floor(y / GRID_SIZE);
+  const bottomRow = Math.floor((y + guard.height - COLLISION_EPSILON) / GRID_SIZE);
+
+  for (let row = topRow; row <= bottomRow; row++) {
+    for (let col = leftCol; col <= rightCol; col++) {
+      if (getTile(col, row) === TILE_TYPES.WALL) {
+        return false;
+      }
+    }
+  }
+
+  for (const obstacle of levelData.obstacles) {
+    if (obstacle.solid && rectsOverlap(bounds, obstacle.hitbox)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Snap a patrol waypoint to the nearest walkable tile center for this guard.
+ * @param {Object} guard
+ * @param {{x:number, y:number}} point
+ * @returns {{x:number, y:number}|null}
+ */
+function findNearestGuardWaypoint(guard, point) {
+  const targetCol = Math.floor((point.x + guard.width / 2) / GRID_SIZE);
+  const targetRow = Math.floor((point.y + guard.height / 2) / GRID_SIZE);
+  const offsetX = (GRID_SIZE - guard.width) / 2;
+  const offsetY = (GRID_SIZE - guard.height) / 2;
+
+  for (let radius = 0; radius < GRID_COLS + GRID_ROWS; radius++) {
+    for (let row = 0; row < GRID_ROWS; row++) {
+      for (let col = 0; col < GRID_COLS; col++) {
+        if (Math.abs(col - targetCol) + Math.abs(row - targetRow) !== radius) {
+          continue;
+        }
+
+        const candidate = {
+          x: col * GRID_SIZE + offsetX,
+          y: row * GRID_SIZE + offsetY
+        };
+        if (isGuardPositionClear(guard, candidate.x, candidate.y)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Find a shortest four-direction patrol path between two walkable tile centers.
+ * @param {Object} guard
+ * @param {{x:number, y:number}} start
+ * @param {{x:number, y:number}} target
+ * @returns {Array<{x:number, y:number}>|null}
+ */
+function findGuardPatrolPath(guard, start, target) {
+  const offsetX = (GRID_SIZE - guard.width) / 2;
+  const offsetY = (GRID_SIZE - guard.height) / 2;
+  const startCol = Math.round((start.x - offsetX) / GRID_SIZE);
+  const startRow = Math.round((start.y - offsetY) / GRID_SIZE);
+  const targetCol = Math.round((target.x - offsetX) / GRID_SIZE);
+  const targetRow = Math.round((target.y - offsetY) / GRID_SIZE);
+  const startIndex = startRow * GRID_COLS + startCol;
+  const targetIndex = targetRow * GRID_COLS + targetCol;
+  const previous = new Array(GRID_COLS * GRID_ROWS).fill(-1);
+  const queue = [startIndex];
+  const directions = [
+    { col: 1, row: 0 },
+    { col: 0, row: 1 },
+    { col: -1, row: 0 },
+    { col: 0, row: -1 }
+  ];
+
+  if (
+    startCol < 0 ||
+    startCol >= GRID_COLS ||
+    startRow < 0 ||
+    startRow >= GRID_ROWS ||
+    targetCol < 0 ||
+    targetCol >= GRID_COLS ||
+    targetRow < 0 ||
+    targetRow >= GRID_ROWS ||
+    !isGuardPositionClear(guard, start.x, start.y) ||
+    !isGuardPositionClear(guard, target.x, target.y)
+  ) {
+    return null;
+  }
+
+  previous[startIndex] = startIndex;
+
+  for (let head = 0; head < queue.length && previous[targetIndex] === -1; head++) {
+    const currentIndex = queue[head];
+    const currentCol = currentIndex % GRID_COLS;
+    const currentRow = Math.floor(currentIndex / GRID_COLS);
+
+    for (const direction of directions) {
+      const col = currentCol + direction.col;
+      const row = currentRow + direction.row;
+      if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) {
+        continue;
+      }
+
+      const nextIndex = row * GRID_COLS + col;
+      if (previous[nextIndex] !== -1) {
+        continue;
+      }
+
+      const x = col * GRID_SIZE + offsetX;
+      const y = row * GRID_SIZE + offsetY;
+      if (!isGuardPositionClear(guard, x, y)) {
+        continue;
+      }
+
+      previous[nextIndex] = currentIndex;
+      queue.push(nextIndex);
+    }
+  }
+
+  if (previous[targetIndex] === -1) {
+    return null;
+  }
+
+  const path = [];
+  for (let index = targetIndex; index !== startIndex; index = previous[index]) {
+    const col = index % GRID_COLS;
+    const row = Math.floor(index / GRID_COLS);
+    path.push({
+      x: col * GRID_SIZE + offsetX,
+      y: row * GRID_SIZE + offsetY
+    });
+  }
+  path.reverse();
+  return path;
+}
+
+/**
+ * Move a guard along a collision-free waypoint path at a constant, frame-rate-independent speed.
+ * @param {Object} guard
+ * @param {number} deltaSeconds
+ * @returns {{dx:number, dy:number, moving:boolean}}
+ */
+function advanceGuardPatrol(guard, deltaSeconds) {
+  if (guard.waitTimer > 0) {
+    guard.waitTimer = Math.max(0, guard.waitTimer - deltaSeconds);
+    return { dx: 0, dy: 0, moving: false };
+  }
+
+  if (guard.patrolPathWaypointIndex !== guard.waypointIndex) {
+    const start = { x: guard.x, y: guard.y };
+    const target = guard.waypoints[guard.waypointIndex];
+    guard.patrolPath = findGuardPatrolPath(guard, start, target);
+    guard.patrolPathIndex = 0;
+    guard.patrolPathWaypointIndex = guard.waypointIndex;
+
+    if (!guard.patrolPath) {
+      if (!guard.routeErrorReported) {
+        console.error(`Guard ${guard.id} has no clear route to waypoint ${guard.waypointIndex}.`);
+        guard.routeErrorReported = true;
+      }
+      guard.waitTimer = Math.max(guard.waitTime, 0.5);
+      return { dx: 0, dy: 0, moving: false };
+    }
+  }
+
+  let remaining = guard.speed * deltaSeconds;
+  let movedX = 0;
+  let movedY = 0;
+  let lastDx = 0;
+  let lastDy = 0;
+
+  while (remaining > COLLISION_EPSILON && guard.patrolPathIndex < guard.patrolPath.length) {
+    const target = guard.patrolPath[guard.patrolPathIndex];
+    const dx = target.x - guard.x;
+    const dy = target.y - guard.y;
+    const distance = Math.hypot(dx, dy);
+
+    if (distance <= COLLISION_EPSILON) {
+      guard.x = target.x;
+      guard.y = target.y;
+      guard.patrolPathIndex += 1;
+      continue;
+    }
+
+    const step = Math.min(remaining, distance);
+    const steps = Math.max(1, Math.ceil(step / MAX_COLLISION_STEP));
+    const stepX = (dx / distance) * (step / steps);
+    const stepY = (dy / distance) * (step / steps);
+    let blocked = false;
+
+    for (let i = 0; i < steps; i++) {
+      const nextX = guard.x + stepX;
+      const nextY = guard.y + stepY;
+      if (!isGuardPositionClear(guard, nextX, nextY)) {
+        blocked = true;
+        break;
+      }
+      guard.x = nextX;
+      guard.y = nextY;
+      movedX += stepX;
+      movedY += stepY;
+      lastDx = stepX;
+      lastDy = stepY;
+    }
+
+    if (blocked) {
+      guard.patrolPathWaypointIndex = -1;
+      remaining = 0;
+      break;
+    }
+
+    remaining -= step;
+    if (step >= distance) {
+      guard.x = target.x;
+      guard.y = target.y;
+      guard.patrolPathIndex += 1;
+    }
+  }
+
+  if (guard.patrolPathIndex >= guard.patrolPath.length) {
+    guard.waypointIndex = (guard.waypointIndex + 1) % guard.waypoints.length;
+    guard.patrolPathWaypointIndex = -1;
+    guard.waitTimer = guard.waitTime;
+  }
+
+  return {
+    dx: lastDx || movedX,
+    dy: lastDy || movedY,
+    moving: Math.abs(movedX) > COLLISION_EPSILON || Math.abs(movedY) > COLLISION_EPSILON
+  };
+}
+
+/**
  * Update all security guards' patrol AI, facing, walking animations, and detection.
  * @param {number} deltaSeconds
  */
@@ -2176,7 +2438,7 @@ function updateGuards(deltaSeconds) {
   let nearbyWarning = false;
 
   for (const guard of levelData.guards) {
-    const move = advancePatrolEntity(guard, deltaSeconds);
+    const move = advanceGuardPatrol(guard, deltaSeconds);
 
     if (move.moving && (move.dx !== 0 || move.dy !== 0)) {
       if (Math.abs(move.dx) >= Math.abs(move.dy)) {
@@ -2519,7 +2781,7 @@ function loadLevel(levelIndex) {
     const startWp = g.waypoints[0];
     const startX = startWp.col * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2;
     const startY = startWp.row * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2;
-    return {
+    const guard = {
       id: g.id,
       x: startX,
       y: startY,
@@ -2534,11 +2796,26 @@ function loadLevel(levelIndex) {
         x: wp.col * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
         y: wp.row * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2
       })),
+      patrolPath: null,
+      patrolPathIndex: 0,
+      patrolPathWaypointIndex: -1,
+      routeErrorReported: false,
       facing: "right",
       alertLevel: 0,
       animTimer: 0,
       animFrame: 0
     };
+
+    guard.waypoints = guard.waypoints.map((waypoint) => {
+      const walkableWaypoint = findNearestGuardWaypoint(guard, waypoint);
+      if (!walkableWaypoint) {
+        throw new Error(`Guard ${guard.id} has no walkable waypoint near (${waypoint.x}, ${waypoint.y}).`);
+      }
+      return walkableWaypoint;
+    });
+    guard.x = guard.waypoints[0].x;
+    guard.y = guard.waypoints[0].y;
+    return guard;
   });
 
   // Initialize security cameras
