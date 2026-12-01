@@ -1,10 +1,13 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 5: Sprite Collision System
- * Implements efficient broad-phase + narrow-phase (AABB & Circle)
- * collision detection against walls, building bounds, and obstacles
- * with smooth wall sliding and anti-glitch depenetration.
+ * Safehouse Escape — Phase 6: Security Guard System + Five-Level Expansion
+ * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
+ * delta-time movement, spatial-grid collision, wall sliding) and adds:
+ * - 5 unique playable levels with increasing difficulty
+ * - Security guard patrol AI, directional sprites & walk cycles
+ * - Raycast-occluded security cameras & moving hazards
+ * - Countdown timer, scoring, level unlocking, and Win/Game Over/Victory UI
  */
 
 const CANVAS_WIDTH = 960;
@@ -12,11 +15,12 @@ const CANVAS_HEIGHT = 600;
 const GRID_SIZE = 40;
 const GRID_COLS = CANVAS_WIDTH / GRID_SIZE; // 24
 const GRID_ROWS = CANVAS_HEIGHT / GRID_SIZE; // 15
-const PX = 2; // 2x2 screen pixels per art pixel (20x20 virtual pixels per 40x40 tile)
+const PX = 2; // 2x2 screen pixels per art pixel
 
-const PLAYER_SPRITE_SIZE = 32; // 16x16 virtual pixels * PX
+const CHARACTER_SPRITE_SIZE = 32; // 16x16 virtual pixels * PX
 const PLAYER_HITBOX_SIZE = 22;
 const PLAYER_RADIUS = PLAYER_HITBOX_SIZE / 2;
+const GUARD_RADIUS = 12;
 
 const DEFAULT_PLAYER_SPEED = 180;
 const MIN_PLAYER_SPEED = 80;
@@ -28,6 +32,8 @@ const PLAYER_DECELERATION = 2800;
 const MAX_COLLISION_STEP = 6;
 const COLLISION_SOLVER_ITERATIONS = 3;
 const COLLISION_EPSILON = 0.0001;
+
+const STORAGE_KEY_PROGRESS = "safehouse_escape_phase6_progress_v1";
 
 const BUILDING_BOUNDS = Object.freeze({
   minX: GRID_SIZE,
@@ -43,6 +49,13 @@ const DIRECTION_ROWS = Object.freeze({
   right: 3
 });
 
+const DIRECTION_ANGLES = Object.freeze({
+  right: 0,
+  down: Math.PI / 2,
+  left: Math.PI,
+  up: -Math.PI / 2
+});
+
 const TILE_TYPES = Object.freeze({
   WALL: "#",
   CORRIDOR: ".",
@@ -52,6 +65,8 @@ const TILE_TYPES = Object.freeze({
   ENTRY: "+",
   EXTRACTION: "="
 });
+
+const OPAQUE_OBSTACLES = new Set(["crate", "box", "cabinet", "shelf"]);
 
 const PALETTE = Object.freeze({
   outline: "#0a0f18",
@@ -109,153 +124,640 @@ const PALETTE = Object.freeze({
   leafMid: "#16a34a",
   leafLight: "#4ade80",
 
-  playerOutline: "#071124",
-  playerBlueDark: "#1e3a8a",
-  playerBlueMid: "#2563eb",
-  playerBlueLight: "#60a5fa",
-  playerTrim: "#3b82f6",
-  playerVisor: "#bae6fd",
-  playerGlint: "#ffffff",
-  playerBoot: "#0f172a",
-
   cyan: "#38bdf8",
   cyanDark: "#0e7490",
   emerald: "#10b981",
   emeraldBright: "#34d399",
   emeraldDark: "#064e3b",
-  amber: "#f59e0b"
+  amber: "#f59e0b",
+  red: "#ef4444",
+  redBright: "#f87171",
+  redDark: "#7f1d1d"
+});
+
+const PLAYER_SPRITE_THEME = Object.freeze({
+  outline: "#071124",
+  dark: "#1e3a8a",
+  mid: "#2563eb",
+  light: "#60a5fa",
+  trim: "#3b82f6",
+  visor: "#bae6fd",
+  glint: "#ffffff",
+  boot: "#0f172a",
+  led: "#38bdf8"
+});
+
+const GUARD_SPRITE_THEME = Object.freeze({
+  outline: "#14080a",
+  dark: "#7f1d1d",
+  mid: "#dc2626",
+  light: "#f87171",
+  trim: "#991b1b",
+  visor: "#fde047",
+  glint: "#fef9c3",
+  boot: "#111827",
+  led: "#f59e0b"
 });
 
 /**
- * 24x15 tile map for the guarded safehouse floor.
- * Every room connects to the central cross-corridors via 2-tile doorways.
+ * Five playable level configurations with increasing guards, cameras, and hazards.
  */
-const LEVEL_MAP = [
-  "########################", // 00: Outer North Wall
-  "#_______#..#~~~~~#=====#", // 01: Storage | V-Corr | Security | Extraction
-  "#_______....~~~~~.=====#", // 02: Doorways across North Wing
-  "#_______....~~~~~.=====#", // 03: Doorways across North Wing
-  "#_______#..#~~~~~#=====#", // 04: North Wing Rooms
-  "#_______#..#~~~~~#=====#", // 05: North Wing Rooms
-  "###..####..###..####..##", // 06: North Corridor Divider Wall
-  "#......................#", // 07: Main East-West Corridor
-  "#......................#", // 08: Main East-West Corridor
-  "###..####..##..#####..##", // 09: South Corridor Divider Wall
-  "#+++++++#..#,,,,,#_____#", // 10: Entry | V-Corr | Lounge | Archive
-  "#+++++++....,,,,,._____#", // 11: Doorways across South Wing
-  "#+++++++....,,,,,._____#", // 12: Doorways across South Wing
-  "#+++++++#..#,,,,,#_____#", // 13: South Wing Rooms
-  "########################"  // 14: Outer South Wall
+const LEVEL_CONFIGS = [
+  {
+    id: 1,
+    name: "Safehouse Training",
+    subtitle: "2 Guards • Basic Patrols",
+    timeLimit: 75,
+    map: [
+      "########################",
+      "#_______#..#~~~~~#=====#",
+      "#_______....~~~~~.=====#",
+      "#_______....~~~~~.=====#",
+      "#_______#..#~~~~~#=====#",
+      "#_______#..#~~~~~#=====#",
+      "###..####..###..####..##",
+      "#......................#",
+      "#......................#",
+      "###..####..##..#####..##",
+      "#+++++++#..#,,,,,#_____#",
+      "#+++++++....,,,,,._____#",
+      "#+++++++....,,,,,._____#",
+      "#+++++++#..#,,,,,#_____#",
+      "########################"
+    ],
+    roomLabels: [
+      { text: "STORAGE BAY", col: 1, row: 5 },
+      { text: "SECURITY", col: 13, row: 5 },
+      { text: "EXIT ZONE", col: 18, row: 4 },
+      { text: "ENTRY BAY", col: 2, row: 10 },
+      { text: "LOUNGE", col: 13, row: 10 },
+      { text: "ARCHIVE", col: 18, row: 12 }
+    ],
+    obstacles: [
+      { id: "l1_entry_crate", type: "crate", col: 1, row: 10, cols: 1, rows: 1, label: "Crate" },
+      { id: "l1_entry_box", type: "box", col: 5, row: 10, cols: 1, rows: 1, label: "Boxes" },
+      { id: "l1_entry_desk", type: "desk", col: 6, row: 10, cols: 1, rows: 1, label: "Desk" },
+      { id: "l1_entry_plant", type: "plant", col: 1, row: 13, cols: 1, rows: 1, label: "Plant" },
+      { id: "l1_entry_sofa", type: "sofa", col: 4, row: 13, cols: 2, rows: 1, label: "Sofa" },
+
+      { id: "l1_stor_shelf", type: "shelf", col: 1, row: 1, cols: 2, rows: 1, label: "Shelf" },
+      { id: "l1_stor_table", type: "table", col: 4, row: 1, cols: 2, rows: 1, label: "Table" },
+      { id: "l1_stor_crate", type: "crate", col: 3, row: 3, cols: 1, rows: 1, label: "Crate" },
+      { id: "l1_stor_box", type: "box", col: 4, row: 3, cols: 1, rows: 1, label: "Boxes" },
+
+      { id: "l1_sec_cab", type: "cabinet", col: 12, row: 1, cols: 2, rows: 1, label: "Cabinet" },
+      { id: "l1_sec_desk", type: "desk", col: 16, row: 1, cols: 1, rows: 1, label: "Terminal" },
+      { id: "l1_sec_table", type: "table", col: 13, row: 3, cols: 2, rows: 1, label: "Table" },
+
+      { id: "l1_lng_plant", type: "plant", col: 12, row: 10, cols: 1, rows: 1, label: "Plant" },
+      { id: "l1_lng_table", type: "table", col: 14, row: 11, cols: 1, rows: 1, label: "Table" },
+      { id: "l1_lng_sofa", type: "sofa", col: 13, row: 13, cols: 2, rows: 1, label: "Sofa" },
+
+      { id: "l1_arch_cab", type: "cabinet", col: 22, row: 10, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l1_arch_desk", type: "desk", col: 18, row: 13, cols: 1, rows: 1, label: "Desk" },
+      { id: "l1_arch_crate", type: "crate", col: 22, row: 13, cols: 1, rows: 1, label: "Crate" },
+
+      { id: "l1_exit_crate", type: "crate", col: 18, row: 5, cols: 1, rows: 1, label: "Crate" },
+      { id: "l1_corr_crate", type: "crate", col: 6, row: 7, cols: 1, rows: 1, label: "Cover Crate" },
+      { id: "l1_corr_box", type: "box", col: 15, row: 8, cols: 1, rows: 1, label: "Cover Box" }
+    ],
+    playerStart: { col: 2, row: 11 },
+    safeExit: { col: 21, row: 1, cols: 2, rows: 2 },
+    guards: [
+      {
+        id: "g1_corr",
+        speed: 78,
+        visionRange: 95,
+        waitTime: 0.45,
+        waypoints: [
+          { col: 4, row: 8 },
+          { col: 19, row: 8 }
+        ]
+      },
+      {
+        id: "g1_sec",
+        speed: 82,
+        visionRange: 95,
+        waitTime: 0.4,
+        waypoints: [
+          { col: 12, row: 2 },
+          { col: 15, row: 2 },
+          { col: 15, row: 4 },
+          { col: 12, row: 4 }
+        ]
+      }
+    ],
+    cameras: [],
+    hazards: []
+  },
+  {
+    id: 2,
+    name: "Guarded Corridor",
+    subtitle: "3 Guards • Faster Patrols",
+    timeLimit: 80,
+    map: [
+      "########################",
+      "#____#....#~~~~~~#=====#",
+      "#____..##..~~~~~~.=====#",
+      "#____#....#~~~~~~#=====#",
+      "###..####..##..###..####",
+      "#......................#",
+      "#..####..####..####..###",
+      "#......................#",
+      "###..####..####..####..#",
+      "#......................#",
+      "###..####..##..###..####",
+      "#++++#....#,,,,,,#_____#",
+      "#++++..##..,,,,,,._____#",
+      "#++++#....#,,,,,,#_____#",
+      "########################"
+    ],
+    roomLabels: [
+      { text: "STORAGE", col: 1, row: 1 },
+      { text: "SECURITY", col: 11, row: 1 },
+      { text: "EXIT ZONE", col: 18, row: 3 },
+      { text: "ENTRY BAY", col: 1, row: 11 },
+      { text: "LOUNGE", col: 11, row: 13 },
+      { text: "ARCHIVE", col: 18, row: 13 }
+    ],
+    obstacles: [
+      { id: "l2_ent_plant", type: "plant", col: 1, row: 13, cols: 1, rows: 1, label: "Plant" },
+      { id: "l2_ent_crate", type: "crate", col: 4, row: 11, cols: 1, rows: 1, label: "Crate" },
+
+      { id: "l2_stor_shelf", type: "shelf", col: 1, row: 3, cols: 2, rows: 1, label: "Shelf" },
+      { id: "l2_stor_box", type: "box", col: 4, row: 1, cols: 1, rows: 1, label: "Boxes" },
+
+      { id: "l2_sec_table", type: "table", col: 13, row: 2, cols: 2, rows: 1, label: "Table" },
+      { id: "l2_sec_desk", type: "desk", col: 16, row: 1, cols: 1, rows: 1, label: "Terminal" },
+
+      { id: "l2_lng_sofa", type: "sofa", col: 13, row: 11, cols: 2, rows: 1, label: "Sofa" },
+      { id: "l2_lng_chair", type: "chair", col: 11, row: 13, cols: 1, rows: 1, label: "Chair" },
+
+      { id: "l2_arch_cab", type: "cabinet", col: 22, row: 11, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l2_arch_crate", type: "crate", col: 19, row: 13, cols: 1, rows: 1, label: "Crate" },
+
+      { id: "l2_c_box1", type: "box", col: 6, row: 5, cols: 1, rows: 1, label: "Cover Box" },
+      { id: "l2_c_crate1", type: "crate", col: 15, row: 7, cols: 1, rows: 1, label: "Cover Crate" },
+      { id: "l2_c_box2", type: "box", col: 11, row: 9, cols: 1, rows: 1, label: "Cover Box" },
+      { id: "l2_exit_box", type: "box", col: 18, row: 1, cols: 1, rows: 1, label: "Boxes" }
+    ],
+    playerStart: { col: 2, row: 12 },
+    safeExit: { col: 21, row: 1, cols: 2, rows: 2 },
+    guards: [
+      {
+        id: "g2_low",
+        speed: 104,
+        visionRange: 105,
+        waitTime: 0.35,
+        waypoints: [
+          { col: 2, row: 9 },
+          { col: 21, row: 9 }
+        ]
+      },
+      {
+        id: "g2_mid",
+        speed: 112,
+        visionRange: 105,
+        waitTime: 0.3,
+        waypoints: [
+          { col: 21, row: 7 },
+          { col: 2, row: 7 }
+        ]
+      },
+      {
+        id: "g2_high",
+        speed: 116,
+        visionRange: 110,
+        waitTime: 0.35,
+        waypoints: [
+          { col: 4, row: 5 },
+          { col: 20, row: 5 }
+        ]
+      }
+    ],
+    cameras: [],
+    hazards: []
+  },
+  {
+    id: 3,
+    name: "Security Control Room",
+    subtitle: "3 Guards • 2 Cameras",
+    timeLimit: 90,
+    map: [
+      "########################",
+      "#____#~~~~#~~~~~~#=====#",
+      "#____..~~..~~~~~~.=====#",
+      "#____#~~~~#~~~~~~#=====#",
+      "###..#....#..##..#..####",
+      "#......................#",
+      "#..##..~~..~~~~..~~..###",
+      "#......~~..~~~~..~~....#",
+      "#..##..~~..~~~~..~~..###",
+      "#......................#",
+      "####..#....##..#..##..##",
+      "#+++++#,,,,,,,,#_______#",
+      "#+++++..,,,,,,,._______#",
+      "#+++++#,,,,,,,,#_______#",
+      "########################"
+    ],
+    roomLabels: [
+      { text: "VAULT", col: 1, row: 1 },
+      { text: "MONITORING", col: 11, row: 1 },
+      { text: "EXIT ZONE", col: 18, row: 3 },
+      { text: "ENTRY BAY", col: 1, row: 11 },
+      { text: "LOUNGE", col: 10, row: 13 },
+      { text: "ARCHIVE", col: 18, row: 13 }
+    ],
+    obstacles: [
+      { id: "l3_ent_crate", type: "crate", col: 1, row: 13, cols: 1, rows: 1, label: "Crate" },
+      { id: "l3_ent_desk", type: "desk", col: 5, row: 11, cols: 1, rows: 1, label: "Desk" },
+      { id: "l3_lng_sofa", type: "sofa", col: 11, row: 13, cols: 2, rows: 1, label: "Sofa" },
+      { id: "l3_lng_plant", type: "plant", col: 7, row: 11, cols: 1, rows: 1, label: "Plant" },
+
+      { id: "l3_hub_cab1", type: "cabinet", col: 7, row: 7, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l3_hub_cab2", type: "cabinet", col: 12, row: 7, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l3_hub_crate", type: "crate", col: 17, row: 7, cols: 1, rows: 1, label: "Cover Crate" },
+      { id: "l3_hub_box", type: "box", col: 14, row: 6, cols: 1, rows: 1, label: "Cover Box" },
+
+      { id: "l3_stor_shelf", type: "shelf", col: 1, row: 1, cols: 2, rows: 1, label: "Shelf" },
+      { id: "l3_sec_table", type: "table", col: 13, row: 2, cols: 2, rows: 1, label: "Console Table" },
+      { id: "l3_arch_cab", type: "cabinet", col: 22, row: 11, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l3_arch_desk", type: "desk", col: 18, row: 13, cols: 1, rows: 1, label: "Desk" },
+      { id: "l3_exit_box", type: "box", col: 18, row: 1, cols: 1, rows: 1, label: "Boxes" }
+    ],
+    playerStart: { col: 2, row: 12 },
+    safeExit: { col: 21, row: 1, cols: 2, rows: 2 },
+    guards: [
+      {
+        id: "g3_west",
+        speed: 96,
+        visionRange: 105,
+        waitTime: 0.35,
+        waypoints: [
+          { col: 1, row: 5 },
+          { col: 1, row: 9 },
+          { col: 5, row: 9 },
+          { col: 5, row: 5 }
+        ]
+      },
+      {
+        id: "g3_south",
+        speed: 102,
+        visionRange: 110,
+        waitTime: 0.3,
+        waypoints: [
+          { col: 6, row: 9 },
+          { col: 21, row: 9 }
+        ]
+      },
+      {
+        id: "g3_north",
+        speed: 108,
+        visionRange: 110,
+        waitTime: 0.35,
+        waypoints: [
+          { col: 19, row: 5 },
+          { col: 6, row: 5 }
+        ]
+      }
+    ],
+    cameras: [
+      {
+        id: "cam3_hub",
+        col: 13.5,
+        row: 4.9,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.85,
+        sweepSpeed: 1.1,
+        range: 175,
+        fov: 0.5
+      },
+      {
+        id: "cam3_east",
+        col: 22.8,
+        row: 5.2,
+        baseAngle: Math.PI * 0.78,
+        sweepAngle: 0.65,
+        sweepSpeed: 1.2,
+        range: 170,
+        fov: 0.46
+      }
+    ],
+    hazards: []
+  },
+  {
+    id: 4,
+    name: "Dangerous Warehouse",
+    subtitle: "4 Guards • 2 Moving Hazards",
+    timeLimit: 95,
+    map: [
+      "########################",
+      "#________________#=====#",
+      "#________________.=====#",
+      "#__##__##__##__##.=====#",
+      "#________________#=====#",
+      "#________________#..####",
+      "###..####..####..#.....#",
+      "#......................#",
+      "#....####..####..#..####",
+      "#________________#_____#",
+      "#________________._____#",
+      "#+++#__##__##__##._____#",
+      "#+++.____________._____#",
+      "#+++#____________#_____#",
+      "########################"
+    ],
+    roomLabels: [
+      { text: "NORTH BAY", col: 1, row: 1 },
+      { text: "EXIT ZONE", col: 18, row: 4 },
+      { text: "ENTRY", col: 1, row: 11 },
+      { text: "SOUTH BAY", col: 6, row: 13 },
+      { text: "LOADING", col: 18, row: 13 }
+    ],
+    obstacles: [
+      { id: "l4_ent_crate", type: "crate", col: 1, row: 13, cols: 1, rows: 1, label: "Crate" },
+      { id: "l4_bay_shelf", type: "shelf", col: 1, row: 1, cols: 2, rows: 1, label: "Shelf" },
+      { id: "l4_bay_table", type: "table", col: 9, row: 1, cols: 2, rows: 1, label: "Work Table" },
+      { id: "l4_bay_box1", type: "box", col: 15, row: 1, cols: 1, rows: 1, label: "Boxes" },
+      { id: "l4_bay_crate1", type: "crate", col: 6, row: 4, cols: 1, rows: 1, label: "Crate" },
+      { id: "l4_bay_box2", type: "box", col: 12, row: 5, cols: 1, rows: 1, label: "Boxes" },
+
+      { id: "l4_s_crate1", type: "crate", col: 6, row: 9, cols: 1, rows: 1, label: "Crate" },
+      { id: "l4_s_box1", type: "box", col: 12, row: 12, cols: 1, rows: 1, label: "Boxes" },
+      { id: "l4_s_plant", type: "plant", col: 16, row: 13, cols: 1, rows: 1, label: "Plant" },
+
+      { id: "l4_e_desk", type: "desk", col: 22, row: 9, cols: 1, rows: 1, label: "Desk" },
+      { id: "l4_e_crate", type: "crate", col: 22, row: 13, cols: 1, rows: 1, label: "Crate" },
+      { id: "l4_exit_box", type: "box", col: 18, row: 1, cols: 1, rows: 1, label: "Boxes" }
+    ],
+    playerStart: { col: 2, row: 12 },
+    safeExit: { col: 21, row: 1, cols: 2, rows: 2 },
+    guards: [
+      {
+        id: "g4_south",
+        speed: 108,
+        visionRange: 110,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 5, row: 10 },
+          { col: 15, row: 10 },
+          { col: 15, row: 13 },
+          { col: 5, row: 13 }
+        ]
+      },
+      {
+        id: "g4_corr",
+        speed: 120,
+        visionRange: 115,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 2, row: 7 },
+          { col: 21, row: 7 }
+        ]
+      },
+      {
+        id: "g4_nw",
+        speed: 114,
+        visionRange: 110,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 2, row: 2 },
+          { col: 10, row: 2 },
+          { col: 10, row: 5 },
+          { col: 2, row: 5 }
+        ]
+      },
+      {
+        id: "g4_ne",
+        speed: 116,
+        visionRange: 110,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 15, row: 2 },
+          { col: 15, row: 5 },
+          { col: 11, row: 5 },
+          { col: 11, row: 2 }
+        ]
+      }
+    ],
+    cameras: [],
+    hazards: [
+      {
+        id: "haz4_east",
+        speed: 122,
+        radius: 12,
+        waypoints: [
+          { col: 19, row: 6 },
+          { col: 19, row: 13 }
+        ]
+      },
+      {
+        id: "haz4_north",
+        speed: 126,
+        radius: 12,
+        waypoints: [
+          { col: 1, row: 4 },
+          { col: 16, row: 4 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 5,
+    name: "Final Escape",
+    subtitle: "5 Guards • 3 Cameras • 3 Hazards",
+    timeLimit: 110,
+    map: [
+      "########################",
+      "#~~~~~#....#~~~~~#=====#",
+      "#~~~~~..##..~~~~~.=====#",
+      "#~~~~~#....#~~~~~#=====#",
+      "###..##....##..###..####",
+      "#......................#",
+      "#..##..~~~~..##..#.....#",
+      "#......~~~~......#..#..#",
+      "#..##..~~~~..##..#.....#",
+      "#......................#",
+      "###..####..####..###..##",
+      "#+++++#,,,,,,#_________#",
+      "#+++++..,,,,,._________#",
+      "#+++++#,,,,,,#_________#",
+      "########################"
+    ],
+    roomLabels: [
+      { text: "NW VAULT", col: 1, row: 1 },
+      { text: "CMD VAULT", col: 12, row: 1 },
+      { text: "EXIT ZONE", col: 18, row: 3 },
+      { text: "ENTRY", col: 1, row: 11 },
+      { text: "LOUNGE", col: 7, row: 13 },
+      { text: "ARMORY", col: 18, row: 13 }
+    ],
+    obstacles: [
+      { id: "l5_ent_crate", type: "crate", col: 1, row: 13, cols: 1, rows: 1, label: "Crate" },
+      { id: "l5_lng_table", type: "table", col: 9, row: 11, cols: 2, rows: 1, label: "Table" },
+      { id: "l5_lng_sofa", type: "sofa", col: 10, row: 13, cols: 2, rows: 1, label: "Sofa" },
+
+      { id: "l5_arm_shelf", type: "shelf", col: 20, row: 11, cols: 2, rows: 1, label: "Shelf" },
+      { id: "l5_arm_crate", type: "crate", col: 15, row: 13, cols: 1, rows: 1, label: "Crate" },
+      { id: "l5_arm_box", type: "box", col: 22, row: 13, cols: 1, rows: 1, label: "Boxes" },
+
+      { id: "l5_nw_cab", type: "cabinet", col: 1, row: 1, cols: 2, rows: 1, label: "Cabinet" },
+      { id: "l5_cmd_desk", type: "desk", col: 16, row: 1, cols: 1, rows: 1, label: "Terminal" },
+      { id: "l5_cmd_crate", type: "crate", col: 12, row: 3, cols: 1, rows: 1, label: "Crate" },
+
+      { id: "l5_mid_cab1", type: "cabinet", col: 7, row: 7, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l5_mid_cab2", type: "cabinet", col: 10, row: 7, cols: 1, rows: 1, label: "Server Rack" },
+      { id: "l5_mid_box", type: "box", col: 13, row: 7, cols: 1, rows: 1, label: "Cover Box" },
+      { id: "l5_exit_crate", type: "crate", col: 18, row: 1, cols: 1, rows: 1, label: "Cover Crate" }
+    ],
+    playerStart: { col: 2, row: 12 },
+    safeExit: { col: 21, row: 1, cols: 2, rows: 2 },
+    guards: [
+      {
+        id: "g5_south",
+        speed: 118,
+        visionRange: 115,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 7, row: 12 },
+          { col: 21, row: 12 }
+        ]
+      },
+      {
+        id: "g5_corr_low",
+        speed: 124,
+        visionRange: 115,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 2, row: 9 },
+          { col: 21, row: 9 }
+        ]
+      },
+      {
+        id: "g5_corr_high",
+        speed: 128,
+        visionRange: 115,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 21, row: 5 },
+          { col: 2, row: 5 }
+        ]
+      },
+      {
+        id: "g5_nw",
+        speed: 116,
+        visionRange: 110,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 1, row: 2 },
+          { col: 5, row: 2 },
+          { col: 5, row: 3 },
+          { col: 1, row: 3 }
+        ]
+      },
+      {
+        id: "g5_nc",
+        speed: 120,
+        visionRange: 110,
+        waitTime: 0.25,
+        waypoints: [
+          { col: 13, row: 1 },
+          { col: 16, row: 1 },
+          { col: 16, row: 3 },
+          { col: 13, row: 3 }
+        ]
+      }
+    ],
+    cameras: [
+      {
+        id: "cam5_west",
+        col: 1.2,
+        row: 6.2,
+        baseAngle: Math.PI * 0.28,
+        sweepAngle: 0.5,
+        sweepSpeed: 1.15,
+        range: 150,
+        fov: 0.45
+      },
+      {
+        id: "cam5_center",
+        col: 11.5,
+        row: 4.9,
+        baseAngle: Math.PI * 0.5,
+        sweepAngle: 0.75,
+        sweepSpeed: 1.25,
+        range: 165,
+        fov: 0.48
+      },
+      {
+        id: "cam5_east",
+        col: 22.8,
+        row: 5.2,
+        baseAngle: Math.PI * 0.78,
+        sweepAngle: 0.58,
+        sweepSpeed: 1.2,
+        range: 165,
+        fov: 0.46
+      }
+    ],
+    hazards: [
+      {
+        id: "haz5_w",
+        speed: 118,
+        radius: 12,
+        waypoints: [
+          { col: 5, row: 5 },
+          { col: 5, row: 9 }
+        ]
+      },
+      {
+        id: "haz5_e",
+        speed: 124,
+        radius: 12,
+        waypoints: [
+          { col: 16, row: 9 },
+          { col: 16, row: 5 }
+        ]
+      },
+      {
+        id: "haz5_exit",
+        speed: 115,
+        radius: 12,
+        waypoints: [
+          { col: 18, row: 6 },
+          { col: 22, row: 6 }
+        ]
+      }
+    ]
+  }
 ];
-
-const ROOM_LABELS = [
-  { text: "STORAGE BAY", col: 1, row: 5 },
-  { text: "SECURITY", col: 13, row: 5 },
-  { text: "EXIT ZONE", col: 18, row: 4 },
-  { text: "ENTRY BAY", col: 2, row: 10 },
-  { text: "LOUNGE", col: 13, row: 10 },
-  { text: "ARCHIVE", col: 18, row: 12 }
-];
-
-const LEVEL_OBSTACLES = [
-  // Entry Vestibule (Bottom-Left)
-  { id: "entry_crate_nw", type: "crate", col: 1, row: 10, cols: 1, rows: 1, label: "Crate" },
-  { id: "entry_box_n", type: "box", col: 5, row: 10, cols: 1, rows: 1, label: "Boxes" },
-  { id: "entry_desk", type: "desk", col: 6, row: 10, cols: 1, rows: 1, label: "Reception Desk" },
-  { id: "entry_plant_sw", type: "plant", col: 1, row: 13, cols: 1, rows: 1, label: "Plant" },
-  { id: "entry_sofa", type: "sofa", col: 4, row: 13, cols: 2, rows: 1, label: "Lobby Sofa" },
-
-  // Supply Storage Bay (Top-Left)
-  { id: "storage_shelf", type: "shelf", col: 1, row: 1, cols: 2, rows: 1, label: "Storage Shelf" },
-  { id: "storage_table", type: "table", col: 4, row: 1, cols: 2, rows: 1, label: "Work Table" },
-  { id: "storage_box_ne", type: "box", col: 7, row: 1, cols: 1, rows: 1, label: "Supply Boxes" },
-  { id: "storage_crate_w1", type: "crate", col: 1, row: 3, cols: 1, rows: 1, label: "Crate" },
-  { id: "storage_crate_w2", type: "crate", col: 1, row: 4, cols: 1, rows: 1, label: "Crate" },
-  { id: "storage_crate_mid", type: "crate", col: 3, row: 3, cols: 1, rows: 1, label: "Center Crate" },
-  { id: "storage_box_mid", type: "box", col: 4, row: 3, cols: 1, rows: 1, label: "Center Boxes" },
-  { id: "storage_crate_se", type: "crate", col: 6, row: 5, cols: 1, rows: 1, label: "Crate" },
-  { id: "storage_box_se", type: "box", col: 7, row: 5, cols: 1, rows: 1, label: "Boxes" },
-
-  // Security / Briefing Room (Top-Center)
-  { id: "sec_cabinet", type: "cabinet", col: 12, row: 1, cols: 2, rows: 1, label: "Filing Cabinets" },
-  { id: "sec_desk", type: "desk", col: 16, row: 1, cols: 1, rows: 1, label: "Security Terminal" },
-  { id: "sec_table", type: "table", col: 13, row: 3, cols: 2, rows: 1, label: "Briefing Table" },
-  { id: "sec_chair", type: "chair", col: 12, row: 5, cols: 1, rows: 1, label: "Chair" },
-  { id: "sec_box", type: "box", col: 16, row: 5, cols: 1, rows: 1, label: "Equipment Box" },
-
-  // Lounge / Dining Room (Bottom-Center)
-  { id: "lounge_plant", type: "plant", col: 12, row: 10, cols: 1, rows: 1, label: "Corner Plant" },
-  { id: "lounge_cabinet", type: "cabinet", col: 16, row: 10, cols: 1, rows: 1, label: "Locker" },
-  { id: "lounge_table", type: "table", col: 14, row: 11, cols: 1, rows: 1, label: "Coffee Table" },
-  { id: "lounge_chair", type: "chair", col: 12, row: 13, cols: 1, rows: 1, label: "Armchair" },
-  { id: "lounge_sofa", type: "sofa", col: 13, row: 13, cols: 2, rows: 1, label: "Lounge Sofa" },
-  { id: "lounge_box", type: "box", col: 16, row: 13, cols: 1, rows: 1, label: "Parcel Stack" },
-
-  // Archive / Control Room (Bottom-Right)
-  { id: "arch_cabinet_1", type: "cabinet", col: 19, row: 10, cols: 1, rows: 1, label: "Server Rack" },
-  { id: "arch_cabinet_2", type: "cabinet", col: 22, row: 10, cols: 1, rows: 1, label: "Server Rack" },
-  { id: "arch_crate_mid", type: "crate", col: 20, row: 12, cols: 1, rows: 1, label: "Storage Crate" },
-  { id: "arch_desk", type: "desk", col: 18, row: 13, cols: 1, rows: 1, label: "Control Desk" },
-  { id: "arch_chair", type: "chair", col: 19, row: 13, cols: 1, rows: 1, label: "Office Chair" },
-  { id: "arch_box_e", type: "box", col: 22, row: 12, cols: 1, rows: 1, label: "Archive Boxes" },
-  { id: "arch_crate_se", type: "crate", col: 22, row: 13, cols: 1, rows: 1, label: "Crate" },
-
-  // Extraction Wing (Top-Right)
-  { id: "exit_crate_nw", type: "crate", col: 19, row: 1, cols: 1, rows: 1, label: "Cover Crate" },
-  { id: "exit_box_e", type: "box", col: 22, row: 4, cols: 1, rows: 1, label: "Supply Boxes" },
-  { id: "exit_crate_sw", type: "crate", col: 18, row: 5, cols: 1, rows: 1, label: "Cover Crate" },
-  { id: "exit_box_sw", type: "box", col: 19, row: 5, cols: 1, rows: 1, label: "Boxes" },
-
-  // Corridors (Strategic Cover & End-Cap Props)
-  { id: "corr_crate_w", type: "crate", col: 1, row: 7, cols: 1, rows: 1, label: "Hallway Crate" },
-  { id: "corr_box_w", type: "box", col: 1, row: 8, cols: 1, rows: 1, label: "Hallway Box" },
-  { id: "corr_crate_midw", type: "crate", col: 6, row: 7, cols: 1, rows: 1, label: "Cover Crate" },
-  { id: "corr_box_mide", type: "box", col: 15, row: 8, cols: 1, rows: 1, label: "Cover Box" },
-  { id: "corr_plant_n", type: "plant", col: 9, row: 1, cols: 1, rows: 1, label: "Hall Plant" },
-  { id: "corr_crate_n", type: "crate", col: 10, row: 1, cols: 1, rows: 1, label: "North Crate" },
-  { id: "corr_crate_s", type: "crate", col: 9, row: 13, cols: 1, rows: 1, label: "South Crate" },
-  { id: "corr_box_s", type: "box", col: 10, row: 13, cols: 1, rows: 1, label: "South Box" },
-  { id: "corr_plant_e", type: "plant", col: 22, row: 7, cols: 1, rows: 1, label: "Hall Plant" },
-  { id: "corr_crate_e", type: "crate", col: 22, row: 8, cols: 1, rows: 1, label: "East Crate" }
-];
-
-const PLAYER_START = Object.freeze({
-  col: 2,
-  row: 11,
-  x: 2 * GRID_SIZE,
-  y: 11 * GRID_SIZE,
-  width: GRID_SIZE,
-  height: GRID_SIZE
-});
-
-const SAFE_EXIT = Object.freeze({
-  col: 21,
-  row: 1,
-  cols: 2,
-  rows: 2,
-  x: 21 * GRID_SIZE,
-  y: 1 * GRID_SIZE,
-  width: 2 * GRID_SIZE,
-  height: 2 * GRID_SIZE
-});
 
 const levelData = {
   cols: GRID_COLS,
   rows: GRID_ROWS,
   tileSize: GRID_SIZE,
-  map: LEVEL_MAP,
+  config: LEVEL_CONFIGS[0],
+  map: LEVEL_CONFIGS[0].map,
   obstacles: [],
   obstacleGrid: [],
-  playerStart: PLAYER_START,
-  safeExit: SAFE_EXIT
+  playerStart: { x: 0, y: 0, width: GRID_SIZE, height: GRID_SIZE, col: 2, row: 11 },
+  safeExit: { x: 0, y: 0, width: 80, height: 80, col: 21, row: 1, cols: 2, rows: 2 },
+  guards: [],
+  cameras: [],
+  hazards: []
 };
 
 const gameState = {
-  phase: "Phase 5: Sprite Collision System",
-  status: "UNDETECTED",
-  objective: "Reach Extraction",
-  intelCollected: 0,
-  totalIntel: 3,
+  phase: "Phase 6: Security Guard System",
+  currentLevelIndex: 0,
+  unlockedLevel: 1,
+  completedLevels: new Set(),
+  levelBestScores: {},
+  totalScore: 0,
+  timeRemaining: 75,
+  playState: "PLAYING", // "PLAYING" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
+  detectionLevel: 0, // 0..1 guard/camera proximity awareness
+  detectionStatus: "UNDETECTED",
   elapsedSeconds: 0,
   lastTimestamp: 0,
   pulseTime: 0
@@ -265,8 +767,8 @@ const gameState = {
 const pressedKeys = new Set();
 
 const player = {
-  x: PLAYER_START.x + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
-  y: PLAYER_START.y + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
+  x: 0,
+  y: 0,
   vx: 0,
   vy: 0,
   width: PLAYER_HITBOX_SIZE,
@@ -285,17 +787,29 @@ let canvas = null;
 let ctx = null;
 let staticLayerCanvas = null;
 let playerSpriteSheet = null;
+let guardSpriteSheet = null;
 let collisionQueryId = 0;
 
 const hudElements = {
   buildStatus: null,
+  level: null,
   status: null,
-  objective: null,
-  intel: null,
+  detection: null,
+  score: null,
   timer: null,
   resolutionInfo: null,
   speedSlider: null,
-  speedValue: null
+  speedValue: null,
+  levelButtons: [],
+  btnRestartLevel: null,
+  overlay: null,
+  overlayCard: null,
+  overlayBadge: null,
+  overlayTitle: null,
+  overlayMessage: null,
+  overlayStats: null,
+  btnNextLevel: null,
+  btnOverlayRestart: null
 };
 
 /**
@@ -337,7 +851,7 @@ function spx(context, ox, oy, gx, gy, gw, gh, color, mirrorX = false) {
 }
 
 /**
- * Return the tile character at (col, row), treating out-of-bounds as wall.
+ * Return the tile character at (col, row) for the active level, treating out-of-bounds as wall.
  * @param {number} col
  * @param {number} row
  * @returns {string}
@@ -346,39 +860,97 @@ function getTile(col, row) {
   if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) {
     return TILE_TYPES.WALL;
   }
-  return LEVEL_MAP[row][col];
+  return levelData.map[row][col];
 }
 
 /**
- * Format elapsed seconds into MM:SS for the HUD timer.
+ * Format seconds into MM:SS for the HUD timer.
  * @param {number} totalSeconds
  * @returns {string}
  */
 function formatTime(totalSeconds) {
-  const wholeSeconds = Math.max(0, Math.floor(totalSeconds));
+  const wholeSeconds = Math.max(0, Math.ceil(totalSeconds));
   const minutes = Math.floor(wholeSeconds / 60);
   const seconds = wholeSeconds % 60;
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 /**
- * Sync the HTML HUD bar with the current gameState values.
+ * Apply status color class (status-safe, status-caution, status-alert) to a HUD element.
+ * @param {HTMLElement|null} el
+ * @param {"status-safe"|"status-caution"|"status-alert"} cls
+ */
+function setHudTone(el, cls) {
+  if (!el) return;
+  el.classList.remove("status-safe", "status-caution", "status-alert");
+  el.classList.add(cls);
+}
+
+/**
+ * Sync the HTML HUD bar and level selector buttons with gameState.
  */
 function updateHUD() {
+  const cfg = levelData.config;
+
+  if (hudElements.level) {
+    hudElements.level.textContent = `${cfg.id}/5 \u2022 ${cfg.name}`;
+  }
+  if (hudElements.buildStatus) {
+    hudElements.buildStatus.textContent = cfg.subtitle;
+  }
+
   if (hudElements.status) {
-    hudElements.status.textContent = gameState.status;
+    const labelMap = {
+      PLAYING: "PLAYING",
+      LEVEL_COMPLETE: "LEVEL CLEAR",
+      GAME_OVER: "GAME OVER",
+      VICTORY: "VICTORY"
+    };
+    const toneMap = {
+      PLAYING: "status-safe",
+      LEVEL_COMPLETE: "status-safe",
+      GAME_OVER: "status-alert",
+      VICTORY: "status-caution"
+    };
+    hudElements.status.textContent = labelMap[gameState.playState] || "PLAYING";
+    setHudTone(hudElements.status, toneMap[gameState.playState] || "status-safe");
   }
-  if (hudElements.objective) {
-    hudElements.objective.textContent = gameState.objective;
+
+  if (hudElements.detection) {
+    hudElements.detection.textContent = gameState.detectionStatus;
+    if (gameState.detectionStatus === "DETECTED" || gameState.detectionStatus === "CAUGHT") {
+      setHudTone(hudElements.detection, "status-alert");
+    } else if (gameState.detectionStatus === "CAUTION" || gameState.detectionStatus === "DANGER") {
+      setHudTone(hudElements.detection, "status-caution");
+    } else {
+      setHudTone(hudElements.detection, "status-safe");
+    }
   }
-  if (hudElements.intel) {
-    hudElements.intel.textContent = `${gameState.intelCollected} / ${gameState.totalIntel}`;
+
+  if (hudElements.score) {
+    hudElements.score.textContent = String(gameState.totalScore);
   }
+
   if (hudElements.timer) {
-    hudElements.timer.textContent = formatTime(gameState.elapsedSeconds);
+    hudElements.timer.textContent = formatTime(gameState.timeRemaining);
+    if (gameState.timeRemaining <= 10) {
+      setHudTone(hudElements.timer, "status-alert");
+    } else if (gameState.timeRemaining <= 20) {
+      setHudTone(hudElements.timer, "status-caution");
+    } else {
+      setHudTone(hudElements.timer, "status-safe");
+    }
   }
+
   if (hudElements.resolutionInfo) {
-    hudElements.resolutionInfo.textContent = `${CANVAS_WIDTH} × ${CANVAS_HEIGHT} Canvas`;
+    hudElements.resolutionInfo.textContent = `${CANVAS_WIDTH} \u00d7 ${CANVAS_HEIGHT} Canvas`;
+  }
+
+  for (const btn of hudElements.levelButtons) {
+    const lvl = Number(btn.dataset.level);
+    btn.disabled = lvl > gameState.unlockedLevel;
+    btn.classList.toggle("active", lvl === cfg.id);
+    btn.classList.toggle("completed", gameState.completedLevels.has(lvl));
   }
 }
 
@@ -396,7 +968,6 @@ function drawFloorTile(context, col, row, tile) {
   const hash = (col * 7 + row * 13) % 5;
 
   if (tile === TILE_TYPES.LOUNGE) {
-    // Warm pixel-art wooden floorboards
     px(context, ox, oy, 0, 0, 20, 20, alt ? PALETTE.loungeA : PALETTE.loungeB);
     px(context, ox, oy, 0, 4, 20, 1, PALETTE.loungeSeam);
     px(context, ox, oy, 0, 9, 20, 1, PALETTE.loungeSeam);
@@ -405,34 +976,29 @@ function drawFloorTile(context, col, row, tile) {
     px(context, ox, oy, (col % 2) * 10 + 4, 0, 1, 5, PALETTE.loungeSeam);
     px(context, ox, oy, ((col + 1) % 2) * 10 + 2, 9, 1, 6, PALETTE.loungeSeam);
   } else if (tile === TILE_TYPES.STORAGE) {
-    // Industrial concrete floor with subtle rivets & speckles
     px(context, ox, oy, 0, 0, 20, 20, alt ? PALETTE.storageA : PALETTE.storageB);
     px(context, ox, oy, 0, 19, 20, 1, PALETTE.corridorSeam);
     px(context, ox, oy, 19, 0, 1, 20, PALETTE.corridorSeam);
     px(context, ox, oy, 2 + hash * 2, 3, 1, 1, PALETTE.storageSpeck);
     px(context, ox, oy, 14 - hash, 13, 1, 1, PALETTE.storageSpeck);
   } else if (tile === TILE_TYPES.SECURITY) {
-    // Tactical security tiles with corner studs
     px(context, ox, oy, 0, 0, 20, 20, alt ? PALETTE.securityA : PALETTE.securityB);
     px(context, ox, oy, 0, 19, 20, 1, PALETTE.corridorSeam);
     px(context, ox, oy, 19, 0, 1, 20, PALETTE.corridorSeam);
     px(context, ox, oy, 2, 2, 1, 1, PALETTE.securityStud);
     px(context, ox, oy, 16, 16, 1, 1, PALETTE.securityStud);
   } else if (tile === TILE_TYPES.ENTRY) {
-    // Entry vestibule slate tiles
     px(context, ox, oy, 0, 0, 20, 20, alt ? PALETTE.entryA : PALETTE.entryB);
     px(context, ox, oy, 0, 19, 20, 1, PALETTE.corridorSeam);
     px(context, ox, oy, 19, 0, 1, 20, PALETTE.corridorSeam);
     px(context, ox, oy, 8, 8, 4, 4, PALETTE.entryAccent);
   } else if (tile === TILE_TYPES.EXTRACTION) {
-    // Extraction steel deck with subtle green trim
     px(context, ox, oy, 0, 0, 20, 20, alt ? PALETTE.extractionA : PALETTE.extractionB);
     px(context, ox, oy, 0, 19, 20, 1, "#0b1a17");
     px(context, ox, oy, 19, 0, 1, 20, "#0b1a17");
     px(context, ox, oy, 1, 1, 2, 1, PALETTE.extractionTrim);
     px(context, ox, oy, 16, 16, 2, 1, PALETTE.extractionTrim);
   } else {
-    // Standard stone corridor tile
     px(context, ox, oy, 0, 0, 20, 20, alt ? PALETTE.corridorA : PALETTE.corridorB);
     px(context, ox, oy, 0, 19, 20, 1, PALETTE.corridorSeam);
     px(context, ox, oy, 19, 0, 1, 20, PALETTE.corridorSeam);
@@ -441,19 +1007,16 @@ function drawFloorTile(context, col, row, tile) {
     }
   }
 
-  // Subtle threshold strip on doorway tiles between rooms/corridors
   const left = getTile(col - 1, row);
   const right = getTile(col + 1, row);
   const up = getTile(col, row - 1);
   const down = getTile(col, row + 1);
 
   if (tile === TILE_TYPES.CORRIDOR && up === TILE_TYPES.WALL && down === TILE_TYPES.WALL) {
-    // Vertical wall doorway jambs
     px(context, ox, oy, 0, 0, 20, 1, "#334155");
     px(context, ox, oy, 0, 19, 20, 1, "#334155");
     px(context, ox, oy, 9, 2, 2, 16, "#243145");
   } else if (tile === TILE_TYPES.CORRIDOR && left === TILE_TYPES.WALL && right === TILE_TYPES.WALL) {
-    // Horizontal wall doorway jambs
     px(context, ox, oy, 0, 0, 1, 20, "#334155");
     px(context, ox, oy, 19, 0, 1, 20, "#334155");
     px(context, ox, oy, 2, 9, 16, 2, "#243145");
@@ -474,16 +1037,12 @@ function drawWallTile(context, col, row) {
   const wallLeft = getTile(col - 1, row) === TILE_TYPES.WALL;
   const wallRight = getTile(col + 1, row) === TILE_TYPES.WALL;
 
-  // Top masonry cap
   px(context, ox, oy, 0, 0, 20, 20, (col + row) % 2 === 0 ? PALETTE.wallTop : PALETTE.wallTopAlt);
-
-  // Pixel brick/panel mortar pattern
   px(context, ox, oy, 0, 6, 20, 1, PALETTE.wallMortar);
   px(context, ox, oy, 0, 13, 20, 1, PALETTE.wallMortar);
   px(context, ox, oy, (row % 2 === 0 ? 5 : 10), 0, 1, 6, PALETTE.wallMortar);
   px(context, ox, oy, (row % 2 === 0 ? 15 : 3), 7, 1, 6, PALETTE.wallMortar);
 
-  // Crisp edge highlights & dark borders facing walkable space
   if (!wallAbove) {
     px(context, ox, oy, 0, 0, 20, 1, PALETTE.outline);
     px(context, ox, oy, 0, 1, 20, 1, PALETTE.wallHighlight);
@@ -496,7 +1055,6 @@ function drawWallTile(context, col, row) {
     px(context, ox, oy, 19, 0, 1, 20, PALETTE.outline);
   }
 
-  // South-facing 2.5D wall face + drop shadow onto floor below
   if (!wallBelow) {
     px(context, ox, oy, 0, 13, 20, 1, PALETTE.wallHighlight);
     px(context, ox, oy, 0, 14, 20, 5, PALETTE.wallFace);
@@ -504,7 +1062,6 @@ function drawWallTile(context, col, row) {
     px(context, ox, oy, 12, 16, 6, 1, PALETTE.wallFaceTrim);
     px(context, ox, oy, 0, 19, 20, 1, PALETTE.outline);
 
-    // Cast pixel shadow onto walkable tile immediately below
     if (row + 1 < GRID_ROWS) {
       context.fillStyle = PALETTE.shadow;
       context.fillRect(ox, oy + GRID_SIZE, GRID_SIZE, 6);
@@ -517,16 +1074,14 @@ function drawWallTile(context, col, row) {
  * @param {CanvasRenderingContext2D} context
  */
 function drawExitBulkhead(context) {
-  const ox = SAFE_EXIT.col * GRID_SIZE;
+  const ox = levelData.safeExit.col * GRID_SIZE;
   const oy = 0;
 
-  // Steel doorframe spanning 2 tiles (40 virtual pixels wide)
   px(context, ox, oy, 2, 12, 36, 8, PALETTE.outline);
   px(context, ox, oy, 3, 13, 34, 6, PALETTE.emeraldDark);
   px(context, ox, oy, 5, 14, 30, 4, PALETTE.emerald);
   px(context, ox, oy, 7, 15, 26, 2, PALETTE.emeraldBright);
 
-  // Door split seam and side lock bolts
   px(context, ox, oy, 19, 13, 2, 6, PALETTE.outline);
   px(context, ox, oy, 1, 14, 2, 4, PALETTE.metalMid);
   px(context, ox, oy, 37, 14, 2, 4, PALETTE.metalMid);
@@ -543,7 +1098,6 @@ function drawObstacle(context, obs) {
   const wPx = obs.cols * 20;
   const hPx = obs.rows * 20;
 
-  // Crisp pixel drop shadow beneath every obstacle
   context.fillStyle = PALETTE.shadow;
   context.fillRect(ox + 4, oy + 6, obs.width - 4, obs.height - 2);
 
@@ -677,7 +1231,7 @@ function drawObstacle(context, obs) {
 }
 
 /**
- * Draw subtle floor stencils identifying each room in the building.
+ * Draw subtle floor stencils identifying each room in the active level.
  * @param {CanvasRenderingContext2D} context
  */
 function drawRoomLabels(context) {
@@ -687,7 +1241,7 @@ function drawRoomLabels(context) {
   context.textAlign = "left";
   context.fillStyle = "rgba(148, 163, 184, 0.34)";
 
-  for (const room of ROOM_LABELS) {
+  for (const room of levelData.config.roomLabels) {
     const x = room.col * GRID_SIZE + 8;
     const y = (room.row + 1) * GRID_SIZE - 6;
     context.fillText(room.text, x, y);
@@ -696,15 +1250,18 @@ function drawRoomLabels(context) {
 }
 
 /**
- * Pre-render the static building floor, walls, room labels, and obstacles once.
+ * Pre-render the static building floor, walls, room labels, and obstacles for the active level.
  */
 function buildStaticLayer() {
-  staticLayerCanvas = document.createElement("canvas");
-  staticLayerCanvas.width = CANVAS_WIDTH;
-  staticLayerCanvas.height = CANVAS_HEIGHT;
+  if (!staticLayerCanvas) {
+    staticLayerCanvas = document.createElement("canvas");
+    staticLayerCanvas.width = CANVAS_WIDTH;
+    staticLayerCanvas.height = CANVAS_HEIGHT;
+  }
 
   const sctx = staticLayerCanvas.getContext("2d");
   sctx.imageSmoothingEnabled = false;
+  sctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
   for (let row = 0; row < GRID_ROWS; row++) {
     for (let col = 0; col < GRID_COLS; col++) {
@@ -732,120 +1289,114 @@ function buildStaticLayer() {
 }
 
 /**
- * Render one frame of the blue top-down player sprite into the sprite sheet.
- * Columns: 0 = idleA, 1 = idleB (breathing), 2 = walkA, 3 = walkB.
+ * Render one directional frame of a top-down operative/guard sprite into a sprite sheet.
+ * Columns: 0 = idleA, 1 = idleB, 2 = walkA, 3 = walkB.
  * @param {CanvasRenderingContext2D} sctx
  * @param {number} ox
  * @param {number} oy
  * @param {"down"|"up"|"left"|"right"} dir
  * @param {number} frameCol
+ * @param {Object} theme
  */
-function drawPlayerSpriteFrame(sctx, ox, oy, dir, frameCol) {
-  const bob = frameCol === 1 ? 1 : 0; // Subtle idle breathing drop
+function drawCharacterSpriteFrame(sctx, ox, oy, dir, frameCol, theme) {
+  const bob = frameCol === 1 ? 1 : 0;
   const strideA = frameCol === 2;
   const strideB = frameCol === 3;
 
   if (dir === "down" || dir === "up") {
     const facingDown = dir === "down";
 
-    // Boots (alternating stride in walk frames)
     const leftBootY = strideA ? 13 : strideB ? 11 : 12;
     const rightBootY = strideB ? 13 : strideA ? 11 : 12;
-    spx(sctx, ox, oy, 5, leftBootY, 2, 2, PALETTE.playerBoot);
-    spx(sctx, ox, oy, 9, rightBootY, 2, 2, PALETTE.playerBoot);
+    spx(sctx, ox, oy, 5, leftBootY, 2, 2, theme.boot);
+    spx(sctx, ox, oy, 9, rightBootY, 2, 2, theme.boot);
 
-    // Arms (swing opposite to boots)
     const leftArmY = (strideB ? 9 : strideA ? 7 : 8) + bob;
     const rightArmY = (strideA ? 9 : strideB ? 7 : 8) + bob;
-    spx(sctx, ox, oy, 2, leftArmY, 2, 4, PALETTE.playerOutline);
-    spx(sctx, ox, oy, 3, leftArmY + 1, 1, 2, PALETTE.playerBlueMid);
-    spx(sctx, ox, oy, 12, rightArmY, 2, 4, PALETTE.playerOutline);
-    spx(sctx, ox, oy, 12, rightArmY + 1, 1, 2, PALETTE.playerBlueMid);
+    spx(sctx, ox, oy, 2, leftArmY, 2, 4, theme.outline);
+    spx(sctx, ox, oy, 3, leftArmY + 1, 1, 2, theme.mid);
+    spx(sctx, ox, oy, 12, rightArmY, 2, 4, theme.outline);
+    spx(sctx, ox, oy, 12, rightArmY + 1, 1, 2, theme.mid);
 
-    // Tactical torso & shoulders
-    spx(sctx, ox, oy, 3, 7 + bob, 10, 6, PALETTE.playerOutline);
-    spx(sctx, ox, oy, 4, 8 + bob, 8, 4, PALETTE.playerBlueMid);
-    spx(sctx, ox, oy, 4, 8 + bob, 2, 2, PALETTE.playerTrim);
-    spx(sctx, ox, oy, 10, 8 + bob, 2, 2, PALETTE.playerTrim);
+    spx(sctx, ox, oy, 3, 7 + bob, 10, 6, theme.outline);
+    spx(sctx, ox, oy, 4, 8 + bob, 8, 4, theme.mid);
+    spx(sctx, ox, oy, 4, 8 + bob, 2, 2, theme.trim);
+    spx(sctx, ox, oy, 10, 8 + bob, 2, 2, theme.trim);
 
     if (facingDown) {
-      // Chest rig & belt buckle
-      spx(sctx, ox, oy, 6, 9 + bob, 4, 3, PALETTE.playerBlueDark);
-      spx(sctx, ox, oy, 7, 10 + bob, 2, 1, PALETTE.playerBlueLight);
+      spx(sctx, ox, oy, 6, 9 + bob, 4, 3, theme.dark);
+      spx(sctx, ox, oy, 7, 10 + bob, 2, 1, theme.light);
     } else {
-      // Rear tactical pack with cyan status LED
-      spx(sctx, ox, oy, 5, 8 + bob, 6, 4, PALETTE.playerBlueDark);
-      spx(sctx, ox, oy, 6, 9 + bob, 4, 2, PALETTE.playerTrim);
-      spx(sctx, ox, oy, 9, 9 + bob, 1, 1, PALETTE.cyan);
+      spx(sctx, ox, oy, 5, 8 + bob, 6, 4, theme.dark);
+      spx(sctx, ox, oy, 6, 9 + bob, 4, 2, theme.trim);
+      spx(sctx, ox, oy, 9, 9 + bob, 1, 1, theme.led);
     }
 
-    // Helmet / Head
-    spx(sctx, ox, oy, 4, 1 + bob, 8, 7, PALETTE.playerOutline);
-    spx(sctx, ox, oy, 5, 2 + bob, 6, 5, PALETTE.playerBlueMid);
-    spx(sctx, ox, oy, 6, 2 + bob, 4, 2, PALETTE.playerBlueLight);
+    spx(sctx, ox, oy, 4, 1 + bob, 8, 7, theme.outline);
+    spx(sctx, ox, oy, 5, 2 + bob, 6, 5, theme.mid);
+    spx(sctx, ox, oy, 6, 2 + bob, 4, 2, theme.light);
 
     if (facingDown) {
-      // Front-facing tactical visor
-      spx(sctx, ox, oy, 5, 5 + bob, 6, 2, PALETTE.playerVisor);
-      spx(sctx, ox, oy, 6, 5 + bob, 2, 1, PALETTE.playerGlint);
+      spx(sctx, ox, oy, 5, 5 + bob, 6, 2, theme.visor);
+      spx(sctx, ox, oy, 6, 5 + bob, 2, 1, theme.glint);
     } else {
-      // Dark rear helmet rim
-      spx(sctx, ox, oy, 5, 6 + bob, 6, 1, PALETTE.playerBlueDark);
+      spx(sctx, ox, oy, 5, 6 + bob, 6, 1, theme.dark);
     }
     return;
   }
 
-  // Side profile ("left" base, mirrored horizontally for "right")
   const mirror = dir === "right";
   const frontBootX = strideA ? 4 : strideB ? 7 : 5;
   const backBootX = strideB ? 5 : strideA ? 8 : 8;
-  spx(sctx, ox, oy, backBootX, 12, 3, 2, PALETTE.playerBoot, mirror);
-  spx(sctx, ox, oy, frontBootX, 12, 3, 2, PALETTE.playerBoot, mirror);
+  spx(sctx, ox, oy, backBootX, 12, 3, 2, theme.boot, mirror);
+  spx(sctx, ox, oy, frontBootX, 12, 3, 2, theme.boot, mirror);
 
-  // Torso & rear pack
-  spx(sctx, ox, oy, 4, 7 + bob, 8, 6, PALETTE.playerOutline, mirror);
-  spx(sctx, ox, oy, 5, 8 + bob, 6, 4, PALETTE.playerBlueMid, mirror);
-  spx(sctx, ox, oy, 9, 8 + bob, 3, 4, PALETTE.playerBlueDark, mirror);
-  spx(sctx, ox, oy, 11, 9 + bob, 1, 1, PALETTE.cyan, mirror);
+  spx(sctx, ox, oy, 4, 7 + bob, 8, 6, theme.outline, mirror);
+  spx(sctx, ox, oy, 5, 8 + bob, 6, 4, theme.mid, mirror);
+  spx(sctx, ox, oy, 9, 8 + bob, 3, 4, theme.dark, mirror);
+  spx(sctx, ox, oy, 11, 9 + bob, 1, 1, theme.led, mirror);
 
-  // Side arm swing
   const armX = strideA ? 5 : strideB ? 7 : 6;
-  spx(sctx, ox, oy, armX, 8 + bob, 3, 4, PALETTE.playerOutline, mirror);
-  spx(sctx, ox, oy, armX + 1, 9 + bob, 1, 2, PALETTE.playerBlueLight, mirror);
+  spx(sctx, ox, oy, armX, 8 + bob, 3, 4, theme.outline, mirror);
+  spx(sctx, ox, oy, armX + 1, 9 + bob, 1, 2, theme.light, mirror);
 
-  // Side-profile helmet & directional visor
-  spx(sctx, ox, oy, 4, 1 + bob, 8, 7, PALETTE.playerOutline, mirror);
-  spx(sctx, ox, oy, 5, 2 + bob, 6, 5, PALETTE.playerBlueMid, mirror);
-  spx(sctx, ox, oy, 6, 2 + bob, 4, 2, PALETTE.playerBlueLight, mirror);
-  spx(sctx, ox, oy, 4, 4 + bob, 3, 2, PALETTE.playerVisor, mirror);
-  spx(sctx, ox, oy, 4, 4 + bob, 1, 1, PALETTE.playerGlint, mirror);
+  spx(sctx, ox, oy, 4, 1 + bob, 8, 7, theme.outline, mirror);
+  spx(sctx, ox, oy, 5, 2 + bob, 6, 5, theme.mid, mirror);
+  spx(sctx, ox, oy, 6, 2 + bob, 4, 2, theme.light, mirror);
+  spx(sctx, ox, oy, 4, 4 + bob, 3, 2, theme.visor, mirror);
+  spx(sctx, ox, oy, 4, 4 + bob, 1, 1, theme.glint, mirror);
 }
 
 /**
- * Build the 4x4 procedural pixel-art sprite sheet (4 directions x 4 animation frames).
+ * Create a 4x4 procedural pixel-art sprite sheet for a character theme.
+ * @param {Object} theme
+ * @returns {HTMLCanvasElement}
  */
-function buildPlayerSpriteSheet() {
+function buildCharacterSpriteSheet(theme) {
   const dirs = ["down", "up", "left", "right"];
   const cols = 4;
 
-  playerSpriteSheet = document.createElement("canvas");
-  playerSpriteSheet.width = PLAYER_SPRITE_SIZE * cols;
-  playerSpriteSheet.height = PLAYER_SPRITE_SIZE * dirs.length;
+  const sheet = document.createElement("canvas");
+  sheet.width = CHARACTER_SPRITE_SIZE * cols;
+  sheet.height = CHARACTER_SPRITE_SIZE * dirs.length;
 
-  const sctx = playerSpriteSheet.getContext("2d");
+  const sctx = sheet.getContext("2d");
   sctx.imageSmoothingEnabled = false;
 
   for (let row = 0; row < dirs.length; row++) {
     for (let col = 0; col < cols; col++) {
-      drawPlayerSpriteFrame(
+      drawCharacterSpriteFrame(
         sctx,
-        col * PLAYER_SPRITE_SIZE,
-        row * PLAYER_SPRITE_SIZE,
+        col * CHARACTER_SPRITE_SIZE,
+        row * CHARACTER_SPRITE_SIZE,
         dirs[row],
-        col
+        col,
+        theme
       );
     }
   }
+
+  return sheet;
 }
 
 /**
@@ -854,8 +1405,8 @@ function buildPlayerSpriteSheet() {
  * @param {number} pulseTime
  */
 function drawPlayerStart(context, pulseTime) {
-  const ox = PLAYER_START.x;
-  const oy = PLAYER_START.y;
+  const ox = levelData.playerStart.x;
+  const oy = levelData.playerStart.y;
   const pulse = 0.55 + 0.45 * Math.sin(pulseTime * 3.5);
 
   const padColor = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
@@ -888,14 +1439,15 @@ function drawPlayerStart(context, pulseTime) {
  * @param {number} pulseTime
  */
 function drawSafeExit(context, pulseTime) {
-  const ox = SAFE_EXIT.x;
-  const oy = SAFE_EXIT.y;
-  const wPx = SAFE_EXIT.cols * 20;
-  const hPx = SAFE_EXIT.rows * 20;
+  const exit = levelData.safeExit;
+  const ox = exit.x;
+  const oy = exit.y;
+  const wPx = exit.cols * 20;
+  const hPx = exit.rows * 20;
   const pulse = 0.55 + 0.45 * Math.sin(pulseTime * 4);
 
   context.fillStyle = `rgba(16, 185, 129, ${(0.14 + 0.1 * pulse).toFixed(2)})`;
-  context.fillRect(ox + 2, oy + 2, SAFE_EXIT.width - 4, SAFE_EXIT.height - 4);
+  context.fillRect(ox + 2, oy + 2, exit.width - 4, exit.height - 4);
 
   const borderColor = `rgba(52, 211, 153, ${(0.65 + 0.35 * pulse).toFixed(2)})`;
   for (let i = 1; i < wPx - 2; i += 4) {
@@ -920,50 +1472,302 @@ function drawSafeExit(context, pulseTime) {
   }
 
   context.fillStyle = "rgba(6, 78, 59, 0.92)";
-  context.fillRect(ox + 6, oy + SAFE_EXIT.height - 20, SAFE_EXIT.width - 12, 14);
+  context.fillRect(ox + 6, oy + exit.height - 20, exit.width - 12, 14);
   context.strokeStyle = PALETTE.emeraldBright;
   context.lineWidth = 1;
-  context.strokeRect(ox + 6.5, oy + SAFE_EXIT.height - 19.5, SAFE_EXIT.width - 13, 13);
+  context.strokeRect(ox + 6.5, oy + exit.height - 19.5, exit.width - 13, 13);
 
   context.fillStyle = "#ecfdf5";
   context.font = "700 10px Consolas, 'Courier New', monospace";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillText("SAFE EXIT", ox + SAFE_EXIT.width / 2, oy + SAFE_EXIT.height - 12);
+  context.fillText("SAFE EXIT", ox + exit.width / 2, oy + exit.height - 12);
 }
 
 /**
- * Draw the current animated frame of the blue player sprite from the sprite sheet.
+ * Draw a sprite sheet character (player or guard) at its top-left hitbox position.
  * @param {CanvasRenderingContext2D} context
+ * @param {HTMLCanvasElement} sheet
+ * @param {{x:number, y:number, width:number, height:number, facing:string, animFrame:number}} entity
  */
-function drawPlayer(context) {
-  if (!playerSpriteSheet) {
+function drawSpriteEntity(context, sheet, entity) {
+  if (!sheet) {
     return;
   }
 
-  const row = DIRECTION_ROWS[player.facing] ?? 0;
-  const col = player.animFrame;
-  const sx = col * PLAYER_SPRITE_SIZE;
-  const sy = row * PLAYER_SPRITE_SIZE;
+  const row = DIRECTION_ROWS[entity.facing] ?? 0;
+  const col = entity.animFrame;
+  const sx = col * CHARACTER_SPRITE_SIZE;
+  const sy = row * CHARACTER_SPRITE_SIZE;
 
-  const dx = Math.round(player.x - (PLAYER_SPRITE_SIZE - player.width) / 2);
-  const dy = Math.round(player.y - (PLAYER_SPRITE_SIZE - player.height) / 2 - 2);
+  const dx = Math.round(entity.x - (CHARACTER_SPRITE_SIZE - entity.width) / 2);
+  const dy = Math.round(entity.y - (CHARACTER_SPRITE_SIZE - entity.height) / 2 - 2);
 
-  // Ground shadow directly beneath the operative's boots
   context.fillStyle = "rgba(5, 8, 14, 0.45)";
-  context.fillRect(dx + 6, dy + PLAYER_SPRITE_SIZE - 5, PLAYER_SPRITE_SIZE - 12, 4);
+  context.fillRect(dx + 6, dy + CHARACTER_SPRITE_SIZE - 5, CHARACTER_SPRITE_SIZE - 12, 4);
 
   context.drawImage(
-    playerSpriteSheet,
+    sheet,
     sx,
     sy,
-    PLAYER_SPRITE_SIZE,
-    PLAYER_SPRITE_SIZE,
+    CHARACTER_SPRITE_SIZE,
+    CHARACTER_SPRITE_SIZE,
     dx,
     dy,
-    PLAYER_SPRITE_SIZE,
-    PLAYER_SPRITE_SIZE
+    CHARACTER_SPRITE_SIZE,
+    CHARACTER_SPRITE_SIZE
   );
+}
+
+/**
+ * Check whether world point (wx, wy) is blocked by a wall or opaque cover obstacle.
+ * @param {number} wx
+ * @param {number} wy
+ * @param {boolean} blockByCover
+ * @returns {boolean}
+ */
+function isPointOccluding(wx, wy, blockByCover = true) {
+  const col = Math.floor(wx / GRID_SIZE);
+  const row = Math.floor(wy / GRID_SIZE);
+  if (getTile(col, row) === TILE_TYPES.WALL) {
+    return true;
+  }
+
+  if (!blockByCover) {
+    return false;
+  }
+
+  const gridRow = levelData.obstacleGrid[row];
+  if (!gridRow || !gridRow[col]) {
+    return false;
+  }
+
+  for (const obs of gridRow[col]) {
+    if (!OPAQUE_OBSTACLES.has(obs.type)) {
+      continue;
+    }
+    if (
+      wx >= obs.hitbox.x &&
+      wx <= obs.hitbox.x + obs.hitbox.width &&
+      wy >= obs.hitbox.y &&
+      wy <= obs.hitbox.y + obs.hitbox.height
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Cast a ray from (ox, oy) along angle up to maxRange, stopping at walls or opaque cover.
+ * @param {number} ox
+ * @param {number} oy
+ * @param {number} angle
+ * @param {number} maxRange
+ * @param {boolean} blockByCover
+ * @returns {{x:number, y:number}}
+ */
+function castVisionRay(ox, oy, angle, maxRange, blockByCover = true) {
+  const step = 6;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+
+  for (let dist = step; dist <= maxRange; dist += step) {
+    const pxPos = ox + cos * dist;
+    const pyPos = oy + sin * dist;
+    if (isPointOccluding(pxPos, pyPos, blockByCover)) {
+      return {
+        x: ox + cos * (dist - step * 0.5),
+        y: oy + sin * (dist - step * 0.5)
+      };
+    }
+  }
+
+  return {
+    x: ox + cos * maxRange,
+    y: oy + sin * maxRange
+  };
+}
+
+/**
+ * Return true if target (tx, ty) has an unobstructed line of sight from (ox, oy).
+ * @param {number} ox
+ * @param {number} oy
+ * @param {number} tx
+ * @param {number} ty
+ * @param {boolean} blockByCover
+ * @returns {boolean}
+ */
+function hasLineOfSight(ox, oy, tx, ty, blockByCover = true) {
+  const dx = tx - ox;
+  const dy = ty - oy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return true;
+
+  const step = 6;
+  const ux = dx / dist;
+  const uy = dy / dist;
+
+  for (let d = step; d < dist; d += step) {
+    if (isPointOccluding(ox + ux * d, oy + uy * d, blockByCover)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Normalize an angle difference into [-PI, PI].
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ */
+function angleDiff(a, b) {
+  let diff = a - b;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return Math.abs(diff);
+}
+
+/**
+ * Draw a raycast-occluded vision cone polygon onto the canvas.
+ * @param {CanvasRenderingContext2D} context
+ * @param {number} ox
+ * @param {number} oy
+ * @param {number} centerAngle
+ * @param {number} fov
+ * @param {number} range
+ * @param {string} fillStyle
+ * @param {string} strokeStyle
+ */
+function drawVisionCone(context, ox, oy, centerAngle, fov, range, fillStyle, strokeStyle) {
+  const rayCount = 22;
+  const startAngle = centerAngle - fov / 2;
+
+  context.save();
+  context.beginPath();
+  context.moveTo(ox, oy);
+
+  for (let i = 0; i <= rayCount; i++) {
+    const a = startAngle + (fov * i) / rayCount;
+    const hit = castVisionRay(ox, oy, a, range, true);
+    context.lineTo(hit.x, hit.y);
+  }
+
+  context.closePath();
+  context.fillStyle = fillStyle;
+  context.fill();
+  context.strokeStyle = strokeStyle;
+  context.lineWidth = 1;
+  context.stroke();
+  context.restore();
+}
+
+/**
+ * Draw all security cameras and their active detection zones.
+ * @param {CanvasRenderingContext2D} context
+ */
+function drawCameras(context) {
+  for (const cam of levelData.cameras) {
+    const fill = cam.triggered
+      ? "rgba(239, 68, 68, 0.35)"
+      : "rgba(239, 68, 68, 0.16)";
+    const stroke = cam.triggered
+      ? "rgba(248, 113, 113, 0.85)"
+      : "rgba(239, 68, 68, 0.45)";
+
+    drawVisionCone(context, cam.x, cam.y, cam.currentAngle, cam.fov, cam.range, fill, stroke);
+
+    // Pixel-art camera housing
+    context.save();
+    context.translate(cam.x, cam.y);
+    context.rotate(cam.currentAngle);
+    context.fillStyle = PALETTE.outline;
+    context.fillRect(-7, -6, 15, 12);
+    context.fillStyle = PALETTE.metalMid;
+    context.fillRect(-5, -4, 11, 8);
+    context.fillStyle = cam.triggered ? PALETTE.redBright : PALETTE.red;
+    context.fillRect(4, -2, 3, 4);
+    context.restore();
+  }
+}
+
+/**
+ * Draw all moving security hazards (patrolling shock/laser drones).
+ * @param {CanvasRenderingContext2D} context
+ * @param {number} pulseTime
+ */
+function drawHazards(context, pulseTime) {
+  const pulse = 0.5 + 0.5 * Math.sin(pulseTime * 9);
+
+  for (const haz of levelData.hazards) {
+    const cx = haz.x;
+    const cy = haz.y;
+    const r = haz.radius;
+
+    // Outer danger aura
+    context.fillStyle = `rgba(239, 68, 68, ${(0.18 + 0.14 * pulse).toFixed(2)})`;
+    context.beginPath();
+    context.arc(cx, cy, r + 5, 0, Math.PI * 2);
+    context.fill();
+
+    // Pixel-art drone body
+    const ox = Math.round(cx - 12);
+    const oy = Math.round(cy - 12);
+    context.fillStyle = PALETTE.outline;
+    context.fillRect(ox + 2, oy + 2, 20, 20);
+    context.fillStyle = PALETTE.metalDark;
+    context.fillRect(ox + 4, oy + 4, 16, 16);
+
+    // Corner emitters
+    context.fillStyle = PALETTE.amber;
+    context.fillRect(ox + 4, oy + 4, 4, 4);
+    context.fillRect(ox + 16, oy + 4, 4, 4);
+    context.fillRect(ox + 4, oy + 16, 4, 4);
+    context.fillRect(ox + 16, oy + 16, 4, 4);
+
+    // Pulsing laser core
+    context.fillStyle = pulse > 0.5 ? PALETTE.redBright : PALETTE.red;
+    context.fillRect(ox + 8, oy + 8, 8, 8);
+    context.fillStyle = "#fef2f2";
+    context.fillRect(ox + 10, oy + 10, 4, 4);
+  }
+}
+
+/**
+ * Draw all security guards, their directional flashlight cones, and alert badges.
+ * @param {CanvasRenderingContext2D} context
+ */
+function drawGuards(context) {
+  for (const guard of levelData.guards) {
+    const angle = DIRECTION_ANGLES[guard.facing] ?? 0;
+    const gx = guard.x + guard.width / 2;
+    const gy = guard.y + guard.height / 2;
+    const alertActive = guard.alertLevel > 0.15;
+
+    drawVisionCone(
+      context,
+      gx,
+      gy,
+      angle,
+      0.62,
+      guard.visionRange,
+      alertActive ? "rgba(245, 158, 11, 0.24)" : "rgba(250, 204, 21, 0.11)",
+      alertActive ? "rgba(245, 158, 11, 0.55)" : "rgba(250, 204, 21, 0.25)"
+    );
+
+    drawSpriteEntity(context, guardSpriteSheet, guard);
+
+    if (guard.alertLevel > 0.25) {
+      context.fillStyle = guard.alertLevel > 0.7 ? PALETTE.red : PALETTE.amber;
+      context.font = "800 13px Consolas, 'Courier New', monospace";
+      context.textAlign = "center";
+      context.textBaseline = "bottom";
+      context.fillText(guard.alertLevel > 0.7 ? "!" : "?", gx, guard.y - 4);
+    }
+  }
 }
 
 /**
@@ -1008,7 +1812,6 @@ function resolveCircleRect(circle, rect) {
     };
   }
 
-  // Fallback if circle center lies inside the rectangle: eject along shallowest face
   const toLeft = circle.x - rect.x;
   const toRight = rect.x + rect.width - circle.x;
   const toTop = circle.y - rect.y;
@@ -1051,6 +1854,19 @@ function resolveCircleCircle(c1, c2) {
 }
 
 /**
+ * Return true if two circles overlap.
+ * @param {{x:number, y:number, radius:number}} c1
+ * @param {{x:number, y:number, radius:number}} c2
+ * @returns {boolean}
+ */
+function circlesOverlap(c1, c2) {
+  const dx = c1.x - c2.x;
+  const dy = c1.y - c2.y;
+  const rSum = c1.radius + c2.radius;
+  return dx * dx + dy * dy < rSum * rSum;
+}
+
+/**
  * Clamp a player circle strictly inside the interior building bounds.
  * @param {{x:number, y:number, radius:number}} circle
  */
@@ -1066,8 +1882,7 @@ function clampCircleToBuilding(circle) {
 }
 
 /**
- * Resolve collisions against building bounds, wall tiles, and nearby obstacles
- * using spatial grid lookup and iterative minimum-translation depenetration.
+ * Resolve player collisions against building bounds, wall tiles, and spatial-indexed obstacles.
  */
 function resolvePlayerCollisions() {
   const r = player.radius;
@@ -1088,7 +1903,6 @@ function resolvePlayerCollisions() {
     const topRow = Math.max(0, Math.floor((circle.y - r) / GRID_SIZE));
     const bottomRow = Math.min(GRID_ROWS - 1, Math.floor((circle.y + r) / GRID_SIZE));
 
-    // 1. Player-to-wall collision (only the 1-4 tiles overlapping player bounds)
     for (let row = topRow; row <= bottomRow; row++) {
       for (let col = leftCol; col <= rightCol; col++) {
         if (getTile(col, row) !== TILE_TYPES.WALL) {
@@ -1105,7 +1919,6 @@ function resolvePlayerCollisions() {
       }
     }
 
-    // 2. Player-to-obstacle collision (spatial grid broad-phase + shape narrow-phase)
     collisionQueryId += 1;
     const playerBox = {
       x: circle.x - r,
@@ -1129,12 +1942,10 @@ function resolvePlayerCollisions() {
           }
           obs._lastQueryId = collisionQueryId;
 
-          // Broad-phase AABB rejection
           if (!rectsOverlap(playerBox, obs.hitbox)) {
             continue;
           }
 
-          // Narrow-phase circle vs circle (round props) or circle vs rect (furniture/crates)
           const hit =
             obs.shape === "circle"
               ? resolveCircleCircle(circle, obs.circle)
@@ -1221,7 +2032,6 @@ function getMovementInput() {
     return { dirX: 0, dirY: 0, isSneaking };
   }
 
-  // Normalize vector length so diagonal movement never exceeds cardinal speed
   const length = Math.hypot(rawX, rawY);
   return {
     dirX: rawX / length,
@@ -1231,8 +2041,7 @@ function getMovementInput() {
 }
 
 /**
- * Move the player in safe sub-steps while resolving wall/obstacle collisions
- * so the character slides smoothly along surfaces without tunneling or glitches.
+ * Move the player in safe sub-steps while resolving wall/obstacle collisions.
  * @param {number} deltaX
  * @param {number} deltaY
  */
@@ -1258,7 +2067,6 @@ function movePlayerWithCollision(deltaX, deltaY) {
     const actualX = player.x - prevX;
     const actualY = player.y - prevY;
 
-    // Cancel velocity along an axis only if completely blocked on that axis
     if (Math.abs(stepX) > COLLISION_EPSILON && Math.abs(actualX) < Math.abs(stepX) * 0.1) {
       player.vx = 0;
     }
@@ -1288,7 +2096,6 @@ function updatePlayer(deltaSeconds) {
   player.vx = moveToward(player.vx, targetVx, rate);
   player.vy = moveToward(player.vy, targetVy, rate);
 
-  // Clamp combined velocity magnitude to activeSpeed so direction transitions never overshoot
   const currentSpeed = Math.hypot(player.vx, player.vy);
   if (currentSpeed > activeSpeed && currentSpeed > 0) {
     const scale = activeSpeed / currentSpeed;
@@ -1309,7 +2116,6 @@ function updatePlayer(deltaSeconds) {
   }
 
   if (player.isMoving) {
-    // Scale stride cadence proportionally to current movement speed
     const walkSequence = [2, 0, 3, 0];
     const effectiveSpeed = Math.max(60, Math.hypot(player.vx, player.vy));
     const stepDuration = Math.max(0.06, 19 / effectiveSpeed);
@@ -1323,135 +2129,462 @@ function updatePlayer(deltaSeconds) {
 }
 
 /**
- * Handle keydown and keyup events while ignoring OS key auto-repeat.
- * @param {KeyboardEvent} event
- * @param {boolean} isPressed
+ * Advance a waypoint-patrolling entity (guard or moving hazard) along its route.
+ * @param {Object} entity
+ * @param {number} deltaSeconds
+ * @returns {{dx:number, dy:number, moving:boolean}}
  */
-function handleKeyEvent(event, isPressed) {
-  const { code } = event;
-
-  // Prevent browser scrolling or range slider capture on arrow keys
-  if (
-    code === "ArrowUp" ||
-    code === "ArrowDown" ||
-    code === "ArrowLeft" ||
-    code === "ArrowRight"
-  ) {
-    event.preventDefault();
-    if (hudElements.speedSlider && document.activeElement === hudElements.speedSlider) {
-      hudElements.speedSlider.blur();
-    }
+function advancePatrolEntity(entity, deltaSeconds) {
+  if (entity.waitTimer > 0) {
+    entity.waitTimer = Math.max(0, entity.waitTimer - deltaSeconds);
+    return { dx: 0, dy: 0, moving: false };
   }
 
-  if (isPressed) {
-    // Ignore repeated keydown events generated while a key is held down
-    if (event.repeat) {
-      return;
-    }
+  const target = entity.waypoints[entity.waypointIndex];
+  const dx = target.x - entity.x;
+  const dy = target.y - entity.y;
+  const dist = Math.hypot(dx, dy);
+  const step = entity.speed * deltaSeconds;
 
-    if (code === "Minus" || code === "NumpadSubtract" || code === "BracketLeft") {
-      adjustPlayerSpeed(-PLAYER_SPEED_STEP);
-      return;
-    }
-    if (code === "Equal" || code === "NumpadAdd" || code === "BracketRight") {
-      adjustPlayerSpeed(PLAYER_SPEED_STEP);
-      return;
-    }
-
-    pressedKeys.add(code);
-  } else {
-    pressedKeys.delete(code);
+  if (dist <= step) {
+    entity.x = target.x;
+    entity.y = target.y;
+    entity.waypointIndex = (entity.waypointIndex + 1) % entity.waypoints.length;
+    entity.waitTimer = entity.waitTime;
+    return { dx, dy, moving: true };
   }
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+  entity.x += ux * step;
+  entity.y += uy * step;
+  return { dx: ux, dy: uy, moving: true };
 }
 
 /**
- * Reset held keys and residual velocity when window loses focus so movement never sticks.
- */
-function clearInputState() {
-  pressedKeys.clear();
-  player.vx = 0;
-  player.vy = 0;
-}
-
-/**
- * Attach keyboard, focus, and UI speed-slider listeners.
- */
-function bindInputListeners() {
-  window.addEventListener("keydown", (event) => handleKeyEvent(event, true));
-  window.addEventListener("keyup", (event) => handleKeyEvent(event, false));
-  window.addEventListener("blur", clearInputState);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      clearInputState();
-    }
-  });
-
-  if (hudElements.speedSlider) {
-    hudElements.speedSlider.addEventListener("input", (event) => {
-      setPlayerSpeed(Number(event.target.value));
-    });
-    hudElements.speedSlider.addEventListener("change", (event) => {
-      event.target.blur();
-    });
-  }
-}
-
-/**
- * Update frame-by-frame timing, player movement, and animation state.
+ * Update all security guards' patrol AI, facing, walking animations, and detection.
  * @param {number} deltaSeconds
  */
-function update(deltaSeconds) {
-  gameState.elapsedSeconds += deltaSeconds;
-  gameState.pulseTime += deltaSeconds;
-  updatePlayer(deltaSeconds);
+function updateGuards(deltaSeconds) {
+  const playerCircle = {
+    x: player.x + player.radius,
+    y: player.y + player.radius,
+    radius: player.radius
+  };
+
+  let maxAlert = 0;
+  let nearbyWarning = false;
+
+  for (const guard of levelData.guards) {
+    const move = advancePatrolEntity(guard, deltaSeconds);
+
+    if (move.moving && (move.dx !== 0 || move.dy !== 0)) {
+      if (Math.abs(move.dx) >= Math.abs(move.dy)) {
+        guard.facing = move.dx > 0 ? "right" : "left";
+      } else {
+        guard.facing = move.dy > 0 ? "down" : "up";
+      }
+
+      const walkSequence = [2, 0, 3, 0];
+      const stepDuration = Math.max(0.08, 17 / guard.speed);
+      guard.animTimer += deltaSeconds;
+      guard.animFrame = walkSequence[Math.floor(guard.animTimer / stepDuration) % walkSequence.length];
+    } else {
+      guard.animTimer += deltaSeconds;
+      guard.animFrame = Math.floor(guard.animTimer / 0.45) % 2;
+    }
+
+    const gx = guard.x + guard.width / 2;
+    const gy = guard.y + guard.height / 2;
+    const guardCircle = { x: gx, y: gy, radius: GUARD_RADIUS };
+
+    // 1. Direct touch collision -> immediate Game Over
+    if (circlesOverlap(playerCircle, guardCircle)) {
+      gameState.detectionStatus = "CAUGHT";
+      triggerGameOver("Caught by a security guard!");
+      return;
+    }
+
+    // 2. Guard awareness & flashlight cone detection
+    const distToPlayer = Math.hypot(playerCircle.x - gx, playerCircle.y - gy);
+    if (distToPlayer < 145) {
+      nearbyWarning = true;
+    }
+
+    const facingAngle = DIRECTION_ANGLES[guard.facing] ?? 0;
+    const angleToPlayer = Math.atan2(playerCircle.y - gy, playerCircle.x - gx);
+    const inCone =
+      distToPlayer <= guard.visionRange &&
+      angleDiff(angleToPlayer, facingAngle) <= 0.31 &&
+      hasLineOfSight(gx, gy, playerCircle.x, playerCircle.y, true);
+
+    if (inCone) {
+      const fillRate = player.isSneaking ? 0.95 : 1.75;
+      guard.alertLevel = Math.min(1, guard.alertLevel + fillRate * deltaSeconds);
+      if (guard.alertLevel >= 1) {
+        gameState.detectionStatus = "DETECTED";
+        triggerGameOver("Spotted by a guard's flashlight!");
+        return;
+      }
+    } else {
+      guard.alertLevel = Math.max(0, guard.alertLevel - 1.2 * deltaSeconds);
+    }
+
+    maxAlert = Math.max(maxAlert, guard.alertLevel);
+  }
+
+  gameState.detectionLevel = maxAlert;
+  if (maxAlert > 0.35) {
+    gameState.detectionStatus = "DANGER";
+  } else if (maxAlert > 0.05 || nearbyWarning) {
+    gameState.detectionStatus = "CAUTION";
+  } else {
+    gameState.detectionStatus = "UNDETECTED";
+  }
+}
+
+/**
+ * Update sweeping security cameras and test player entry into detection cones.
+ * @param {number} deltaSeconds
+ */
+function updateCameras(deltaSeconds) {
+  const pxCenter = player.x + player.radius;
+  const pyCenter = player.y + player.radius;
+
+  for (const cam of levelData.cameras) {
+    cam.sweepPhase += cam.sweepSpeed * deltaSeconds;
+    cam.currentAngle = cam.baseAngle + Math.sin(cam.sweepPhase) * cam.sweepAngle;
+
+    const dist = Math.hypot(pxCenter - cam.x, pyCenter - cam.y);
+    if (dist <= cam.range) {
+      const angleToPlayer = Math.atan2(pyCenter - cam.y, pxCenter - cam.x);
+      if (
+        angleDiff(angleToPlayer, cam.currentAngle) <= cam.fov / 2 &&
+        hasLineOfSight(cam.x, cam.y, pxCenter, pyCenter, true)
+      ) {
+        cam.triggered = true;
+        gameState.detectionStatus = "DETECTED";
+        triggerGameOver("Detected by a security camera!");
+        return;
+      }
+    }
+    cam.triggered = false;
+  }
+}
+
+/**
+ * Update moving hazards and check player-to-hazard circle collision.
+ * @param {number} deltaSeconds
+ */
+function updateHazards(deltaSeconds) {
+  const playerCircle = {
+    x: player.x + player.radius,
+    y: player.y + player.radius,
+    radius: player.radius
+  };
+
+  for (const haz of levelData.hazards) {
+    advancePatrolEntity(haz, deltaSeconds);
+    if (circlesOverlap(playerCircle, haz)) {
+      gameState.detectionStatus = "CAUGHT";
+      triggerGameOver("Eliminated by a moving security hazard!");
+      return;
+    }
+  }
+}
+
+/**
+ * Check if the player has stepped onto the green safe exit zone.
+ */
+function checkSafeExit() {
+  const playerBox = {
+    x: player.x,
+    y: player.y,
+    width: player.width,
+    height: player.height
+  };
+
+  if (rectsOverlap(playerBox, levelData.safeExit)) {
+    completeCurrentLevel();
+  }
+}
+
+/**
+ * Persist unlocked level progress and best scores safely in localStorage.
+ */
+function saveProgress() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY_PROGRESS,
+      JSON.stringify({
+        unlockedLevel: gameState.unlockedLevel,
+        completedLevels: Array.from(gameState.completedLevels),
+        levelBestScores: gameState.levelBestScores
+      })
+    );
+  } catch (err) {
+    // Ignore storage errors in restricted browsing modes
+  }
+}
+
+/**
+ * Restore unlocked level progress and best scores if available.
+ */
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PROGRESS);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.unlockedLevel === "number") {
+      gameState.unlockedLevel = Math.max(1, Math.min(LEVEL_CONFIGS.length, parsed.unlockedLevel));
+    }
+    if (Array.isArray(parsed.completedLevels)) {
+      gameState.completedLevels = new Set(parsed.completedLevels);
+    }
+    if (parsed.levelBestScores && typeof parsed.levelBestScores === "object") {
+      gameState.levelBestScores = parsed.levelBestScores;
+      recomputeTotalScore();
+    }
+  } catch (err) {
+    // Fallback cleanly to fresh progress
+  }
+}
+
+/**
+ * Sum the best scores achieved across all completed levels.
+ */
+function recomputeTotalScore() {
+  gameState.totalScore = Object.values(gameState.levelBestScores).reduce(
+    (sum, val) => sum + (Number(val) || 0),
+    0
+  );
+}
+
+/**
+ * Show the overlay card for Level Complete, Game Over, or Final Victory.
+ * @param {"win"|"lose"|"victory"} mode
+ * @param {string} badge
+ * @param {string} title
+ * @param {string} message
+ * @param {string} statsHtml
+ */
+function showOverlay(mode, badge, title, message, statsHtml) {
+  if (!hudElements.overlay || !hudElements.overlayCard) return;
+
+  hudElements.overlayCard.classList.remove("state-win", "state-lose", "state-victory");
+  hudElements.overlayCard.classList.add(`state-${mode}`);
+
+  if (hudElements.overlayBadge) hudElements.overlayBadge.textContent = badge;
+  if (hudElements.overlayTitle) hudElements.overlayTitle.textContent = title;
+  if (hudElements.overlayMessage) hudElements.overlayMessage.textContent = message;
+  if (hudElements.overlayStats) hudElements.overlayStats.innerHTML = statsHtml;
+
+  const hasNext = mode === "win" && gameState.currentLevelIndex < LEVEL_CONFIGS.length - 1;
+  if (hudElements.btnNextLevel) {
+    hudElements.btnNextLevel.classList.toggle("hidden", !hasNext);
+  }
+  if (hudElements.btnOverlayRestart) {
+    hudElements.btnOverlayRestart.textContent =
+      mode === "victory" ? "Play Again (Level 1)" : "Restart Level";
+  }
+
+  hudElements.overlay.classList.remove("hidden");
+}
+
+/**
+ * Hide the in-canvas overlay during active gameplay.
+ */
+function hideOverlay() {
+  if (hudElements.overlay) {
+    hudElements.overlay.classList.add("hidden");
+  }
+}
+
+/**
+ * Handle winning the active level (advances unlock state or triggers Final Victory).
+ */
+function completeCurrentLevel() {
+  if (gameState.playState !== "PLAYING") return;
+
+  const cfg = levelData.config;
+  const timeBonus = Math.floor(gameState.timeRemaining * 15);
+  const stealthBonus = gameState.detectionLevel < 0.25 ? 200 : 0;
+  const levelScore = 500 + cfg.id * 250 + timeBonus + stealthBonus;
+
+  gameState.completedLevels.add(cfg.id);
+  gameState.levelBestScores[cfg.id] = Math.max(
+    gameState.levelBestScores[cfg.id] || 0,
+    levelScore
+  );
+  recomputeTotalScore();
+
+  if (cfg.id < LEVEL_CONFIGS.length) {
+    gameState.unlockedLevel = Math.max(gameState.unlockedLevel, cfg.id + 1);
+    gameState.playState = "LEVEL_COMPLETE";
+    saveProgress();
+    updateHUD();
+
+    showOverlay(
+      "win",
+      `LEVEL ${cfg.id} COMPLETE`,
+      cfg.name,
+      `Extraction reached! Level ${cfg.id + 1} is now unlocked.`,
+      `<span>Level Score: <strong>+${levelScore}</strong></span><span>Total: <strong>${gameState.totalScore}</strong></span>`
+    );
+  } else {
+    gameState.playState = "VICTORY";
+    saveProgress();
+    updateHUD();
+
+    showOverlay(
+      "victory",
+      "MISSION ACCOMPLISHED",
+      "Final Victory!",
+      "You bypassed every guard, camera, and hazard to escape all 5 safehouse levels!",
+      `<span>Final Level: <strong>+${levelScore}</strong></span><span>Total Score: <strong>${gameState.totalScore}</strong></span>`
+    );
+  }
+}
+
+/**
+ * Trigger Game Over with a clear reason and enable Restart Level.
+ * @param {string} reason
+ */
+function triggerGameOver(reason) {
+  if (gameState.playState !== "PLAYING") return;
+  gameState.playState = "GAME_OVER";
+  clearInputState();
+  updateHUD();
+
+  showOverlay(
+    "lose",
+    "MISSION FAILED",
+    "Game Over",
+    reason,
+    `<span>Level: <strong>${levelData.config.id}/5</strong></span><span>Score: <strong>${gameState.totalScore}</strong></span>`
+  );
+}
+
+/**
+ * Populate obstacles, guards, cameras, hazards, and player state for levelIndex (0..4).
+ * @param {number} levelIndex
+ */
+function loadLevel(levelIndex) {
+  const clampedIdx = Math.max(0, Math.min(LEVEL_CONFIGS.length - 1, levelIndex));
+  const cfg = LEVEL_CONFIGS[clampedIdx];
+
+  gameState.currentLevelIndex = clampedIdx;
+  gameState.playState = "PLAYING";
+  gameState.timeRemaining = cfg.timeLimit;
+  gameState.detectionLevel = 0;
+  gameState.detectionStatus = "UNDETECTED";
+
+  levelData.config = cfg;
+  levelData.map = cfg.map;
+  levelData.playerStart = {
+    col: cfg.playerStart.col,
+    row: cfg.playerStart.row,
+    x: cfg.playerStart.col * GRID_SIZE,
+    y: cfg.playerStart.row * GRID_SIZE,
+    width: GRID_SIZE,
+    height: GRID_SIZE
+  };
+  levelData.safeExit = {
+    col: cfg.safeExit.col,
+    row: cfg.safeExit.row,
+    cols: cfg.safeExit.cols,
+    rows: cfg.safeExit.rows,
+    x: cfg.safeExit.col * GRID_SIZE,
+    y: cfg.safeExit.row * GRID_SIZE,
+    width: cfg.safeExit.cols * GRID_SIZE,
+    height: cfg.safeExit.rows * GRID_SIZE
+  };
+
+  buildLevelObstacles(cfg.obstacles);
+  buildStaticLayer();
+
+  // Reset player at start tile
+  player.x = levelData.playerStart.x + (GRID_SIZE - player.width) / 2;
+  player.y = levelData.playerStart.y + (GRID_SIZE - player.height) / 2;
+  player.vx = 0;
+  player.vy = 0;
+  player.facing = "down";
+  player.isMoving = false;
+  player.animTimer = 0;
+  player.animFrame = 0;
+  resolvePlayerCollisions();
+
+  // Initialize guards
+  levelData.guards = cfg.guards.map((g) => {
+    const startWp = g.waypoints[0];
+    const startX = startWp.col * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2;
+    const startY = startWp.row * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2;
+    return {
+      id: g.id,
+      x: startX,
+      y: startY,
+      width: PLAYER_HITBOX_SIZE,
+      height: PLAYER_HITBOX_SIZE,
+      speed: g.speed,
+      visionRange: g.visionRange,
+      waitTime: g.waitTime,
+      waitTimer: 0,
+      waypointIndex: g.waypoints.length > 1 ? 1 : 0,
+      waypoints: g.waypoints.map((wp) => ({
+        x: wp.col * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
+        y: wp.row * GRID_SIZE + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2
+      })),
+      facing: "right",
+      alertLevel: 0,
+      animTimer: 0,
+      animFrame: 0
+    };
+  });
+
+  // Initialize security cameras
+  levelData.cameras = cfg.cameras.map((cam) => ({
+    ...cam,
+    x: cam.col * GRID_SIZE,
+    y: cam.row * GRID_SIZE,
+    currentAngle: cam.baseAngle,
+    sweepPhase: 0,
+    triggered: false
+  }));
+
+  // Initialize moving hazards
+  levelData.hazards = cfg.hazards.map((h) => {
+    const startWp = h.waypoints[0];
+    return {
+      id: h.id,
+      x: startWp.col * GRID_SIZE + GRID_SIZE / 2,
+      y: startWp.row * GRID_SIZE + GRID_SIZE / 2,
+      radius: h.radius,
+      speed: h.speed,
+      waitTime: 0.15,
+      waitTimer: 0,
+      waypointIndex: h.waypoints.length > 1 ? 1 : 0,
+      waypoints: h.waypoints.map((wp) => ({
+        x: wp.col * GRID_SIZE + GRID_SIZE / 2,
+        y: wp.row * GRID_SIZE + GRID_SIZE / 2
+      }))
+    };
+  });
+
+  clearInputState();
+  hideOverlay();
   updateHUD();
 }
 
 /**
- * Render the complete single-screen 960x600 guarded building environment and player.
- * @param {CanvasRenderingContext2D} context
+ * Build obstacle hitboxes and populate the spatial lookup grid for the active level.
+ * @param {Array} rawObstacles
  */
-function render(context) {
-  context.imageSmoothingEnabled = false;
-  context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
-  if (staticLayerCanvas) {
-    context.drawImage(staticLayerCanvas, 0, 0);
-  }
-
-  drawPlayerStart(context, gameState.pulseTime);
-  drawSafeExit(context, gameState.pulseTime);
-  drawPlayer(context);
-}
-
-/**
- * Main animation loop powered by requestAnimationFrame.
- * @param {number} timestamp
- */
-function gameLoop(timestamp) {
-  if (!gameState.lastTimestamp) {
-    gameState.lastTimestamp = timestamp;
-  }
-
-  // Cap delta time to 0.1s to prevent huge jumps when switching tabs
-  const deltaSeconds = Math.min((timestamp - gameState.lastTimestamp) / 1000, 0.1);
-  gameState.lastTimestamp = timestamp;
-
-  update(deltaSeconds);
-  render(ctx);
-
-  window.requestAnimationFrame(gameLoop);
-}
-
-/**
- * Populate obstacle shapes (rect/circle), collision bounds, and the spatial lookup grid.
- */
-function buildLevelData() {
+function buildLevelObstacles(rawObstacles) {
   levelData.obstacleGrid = Array.from({ length: GRID_ROWS }, () =>
     Array.from({ length: GRID_COLS }, () => [])
   );
 
-  levelData.obstacles = LEVEL_OBSTACLES.map((obs) => {
+  levelData.obstacles = rawObstacles.map((obs) => {
     const x = obs.col * GRID_SIZE;
     const y = obs.row * GRID_SIZE;
     const width = obs.cols * GRID_SIZE;
@@ -1517,7 +2650,193 @@ function buildLevelData() {
 }
 
 /**
- * Entry point: locate DOM nodes, build level & sprite assets, bind input, and start loop.
+ * Handle keydown and keyup events while ignoring OS key auto-repeat.
+ * @param {KeyboardEvent} event
+ * @param {boolean} isPressed
+ */
+function handleKeyEvent(event, isPressed) {
+  const { code } = event;
+
+  if (
+    code === "ArrowUp" ||
+    code === "ArrowDown" ||
+    code === "ArrowLeft" ||
+    code === "ArrowRight"
+  ) {
+    event.preventDefault();
+    if (hudElements.speedSlider && document.activeElement === hudElements.speedSlider) {
+      hudElements.speedSlider.blur();
+    }
+  }
+
+  if (isPressed) {
+    if (event.repeat) {
+      return;
+    }
+
+    if (code === "KeyR") {
+      loadLevel(gameState.currentLevelIndex);
+      return;
+    }
+
+    if (code === "Minus" || code === "NumpadSubtract" || code === "BracketLeft") {
+      adjustPlayerSpeed(-PLAYER_SPEED_STEP);
+      return;
+    }
+    if (code === "Equal" || code === "NumpadAdd" || code === "BracketRight") {
+      adjustPlayerSpeed(PLAYER_SPEED_STEP);
+      return;
+    }
+
+    pressedKeys.add(code);
+  } else {
+    pressedKeys.delete(code);
+  }
+}
+
+/**
+ * Reset held keys and residual velocity when window loses focus so movement never sticks.
+ */
+function clearInputState() {
+  pressedKeys.clear();
+  player.vx = 0;
+  player.vy = 0;
+}
+
+/**
+ * Attach keyboard, focus, speed-slider, and level-management button listeners.
+ */
+function bindInputListeners() {
+  window.addEventListener("keydown", (event) => handleKeyEvent(event, true));
+  window.addEventListener("keyup", (event) => handleKeyEvent(event, false));
+  window.addEventListener("blur", clearInputState);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearInputState();
+    }
+  });
+
+  if (hudElements.speedSlider) {
+    hudElements.speedSlider.addEventListener("input", (event) => {
+      setPlayerSpeed(Number(event.target.value));
+    });
+    hudElements.speedSlider.addEventListener("change", (event) => {
+      event.target.blur();
+    });
+  }
+
+  for (const btn of hudElements.levelButtons) {
+    btn.addEventListener("click", () => {
+      const targetLevel = Number(btn.dataset.level);
+      if (targetLevel <= gameState.unlockedLevel) {
+        loadLevel(targetLevel - 1);
+      }
+      btn.blur();
+    });
+  }
+
+  if (hudElements.btnRestartLevel) {
+    hudElements.btnRestartLevel.addEventListener("click", () => {
+      loadLevel(gameState.currentLevelIndex);
+      hudElements.btnRestartLevel.blur();
+    });
+  }
+
+  if (hudElements.btnNextLevel) {
+    hudElements.btnNextLevel.addEventListener("click", () => {
+      if (gameState.currentLevelIndex < LEVEL_CONFIGS.length - 1) {
+        loadLevel(gameState.currentLevelIndex + 1);
+      }
+      hudElements.btnNextLevel.blur();
+    });
+  }
+
+  if (hudElements.btnOverlayRestart) {
+    hudElements.btnOverlayRestart.addEventListener("click", () => {
+      if (gameState.playState === "VICTORY") {
+        loadLevel(0);
+      } else {
+        loadLevel(gameState.currentLevelIndex);
+      }
+      hudElements.btnOverlayRestart.blur();
+    });
+  }
+}
+
+/**
+ * Update frame-by-frame gameplay: countdown timer, player, guards, cameras, hazards, exit.
+ * @param {number} deltaSeconds
+ */
+function update(deltaSeconds) {
+  gameState.elapsedSeconds += deltaSeconds;
+  gameState.pulseTime += deltaSeconds;
+
+  if (gameState.playState !== "PLAYING") {
+    updateHUD();
+    return;
+  }
+
+  gameState.timeRemaining -= deltaSeconds;
+  if (gameState.timeRemaining <= 0) {
+    gameState.timeRemaining = 0;
+    triggerGameOver("Time expired before reaching the Safe Exit!");
+    return;
+  }
+
+  updatePlayer(deltaSeconds);
+  updateGuards(deltaSeconds);
+  if (gameState.playState !== "PLAYING") return;
+
+  updateCameras(deltaSeconds);
+  if (gameState.playState !== "PLAYING") return;
+
+  updateHazards(deltaSeconds);
+  if (gameState.playState !== "PLAYING") return;
+
+  checkSafeExit();
+  updateHUD();
+}
+
+/**
+ * Render the active level floor, start/exit markers, cameras, hazards, guards, and player.
+ * @param {CanvasRenderingContext2D} context
+ */
+function render(context) {
+  context.imageSmoothingEnabled = false;
+  context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  if (staticLayerCanvas) {
+    context.drawImage(staticLayerCanvas, 0, 0);
+  }
+
+  drawPlayerStart(context, gameState.pulseTime);
+  drawSafeExit(context, gameState.pulseTime);
+  drawCameras(context);
+  drawHazards(context, gameState.pulseTime);
+  drawGuards(context);
+  drawSpriteEntity(context, playerSpriteSheet, player);
+}
+
+/**
+ * Main animation loop powered by requestAnimationFrame.
+ * @param {number} timestamp
+ */
+function gameLoop(timestamp) {
+  if (!gameState.lastTimestamp) {
+    gameState.lastTimestamp = timestamp;
+  }
+
+  const deltaSeconds = Math.min((timestamp - gameState.lastTimestamp) / 1000, 0.1);
+  gameState.lastTimestamp = timestamp;
+
+  update(deltaSeconds);
+  render(ctx);
+
+  window.requestAnimationFrame(gameLoop);
+}
+
+/**
+ * Entry point: locate DOM nodes, build sprite sheets, restore progress, and start Level 1.
  */
 function init() {
   canvas = document.getElementById("gameCanvas");
@@ -1526,7 +2845,6 @@ function init() {
     return;
   }
 
-  // Enforce exact internal resolution
   canvas.width = CANVAS_WIDTH;
   canvas.height = CANVAS_HEIGHT;
 
@@ -1538,28 +2856,35 @@ function init() {
   ctx.imageSmoothingEnabled = false;
 
   hudElements.buildStatus = document.getElementById("buildStatus");
+  hudElements.level = document.getElementById("hudLevel");
   hudElements.status = document.getElementById("hudStatus");
-  hudElements.objective = document.getElementById("hudObjective");
-  hudElements.intel = document.getElementById("hudIntel");
+  hudElements.detection = document.getElementById("hudDetection");
+  hudElements.score = document.getElementById("hudScore");
   hudElements.timer = document.getElementById("hudTimer");
   hudElements.resolutionInfo = document.getElementById("resolutionInfo");
   hudElements.speedSlider = document.getElementById("speedSlider");
   hudElements.speedValue = document.getElementById("speedValue");
+  hudElements.levelButtons = Array.from(document.querySelectorAll("#levelSelector .lvl-btn"));
+  hudElements.btnRestartLevel = document.getElementById("btnRestartLevel");
+  hudElements.overlay = document.getElementById("gameOverlay");
+  hudElements.overlayCard = document.getElementById("overlayCard");
+  hudElements.overlayBadge = document.getElementById("overlayBadge");
+  hudElements.overlayTitle = document.getElementById("overlayTitle");
+  hudElements.overlayMessage = document.getElementById("overlayMessage");
+  hudElements.overlayStats = document.getElementById("overlayStats");
+  hudElements.btnNextLevel = document.getElementById("btnNextLevel");
+  hudElements.btnOverlayRestart = document.getElementById("btnOverlayRestart");
 
-  if (hudElements.buildStatus) {
-    hudElements.buildStatus.textContent = "Phase 5 \u2022 Sprite Collision";
-  }
+  playerSpriteSheet = buildCharacterSpriteSheet(PLAYER_SPRITE_THEME);
+  guardSpriteSheet = buildCharacterSpriteSheet(GUARD_SPRITE_THEME);
 
-  buildLevelData();
-  buildStaticLayer();
-  buildPlayerSpriteSheet();
+  loadProgress();
   bindInputListeners();
   setPlayerSpeed(DEFAULT_PLAYER_SPEED);
-  resolvePlayerCollisions();
-  updateHUD();
+  loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 5 initialized (${CANVAS_WIDTH}x${CANVAS_HEIGHT}, ${levelData.obstacles.length} spatial-indexed obstacles).`
+    `Safehouse Escape Phase 6 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);

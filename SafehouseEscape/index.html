@@ -9,40 +9,74 @@
 </head>
 <body>
   <div class="game-shell">
-    <!-- Top Title Header -->
+    <!-- Top Title Header & Level Controls -->
     <header class="game-header">
       <div class="title-group">
         <span class="title-badge" aria-hidden="true">STEALTH OPS</span>
         <h1 class="game-title">Safehouse Escape</h1>
       </div>
-      <div class="build-status" id="buildStatus">Phase 1 &bull; System Ready</div>
+
+      <div class="header-controls">
+        <nav class="level-selector" id="levelSelector" aria-label="Select Level">
+          <button type="button" class="lvl-btn active" data-level="1" title="Level 1: Safehouse Training">L1</button>
+          <button type="button" class="lvl-btn" data-level="2" title="Level 2: Guarded Corridor" disabled>L2</button>
+          <button type="button" class="lvl-btn" data-level="3" title="Level 3: Security Control Room" disabled>L3</button>
+          <button type="button" class="lvl-btn" data-level="4" title="Level 4: Dangerous Warehouse" disabled>L4</button>
+          <button type="button" class="lvl-btn" data-level="5" title="Level 5: Final Escape" disabled>L5</button>
+        </nav>
+        <button type="button" class="action-btn btn-restart" id="btnRestartLevel" title="Restart Current Level (R)">
+          Restart Level
+        </button>
+        <div class="build-status" id="buildStatus">Phase 6 &bull; 5-Level Stealth</div>
+      </div>
     </header>
 
     <!-- Heads-Up Display (HUD) -->
     <section class="hud-bar" aria-label="Game Heads-Up Display">
-      <div class="hud-item">
-        <span class="hud-label">STATUS</span>
-        <span class="hud-value status-safe" id="hudStatus">UNDETECTED</span>
+      <div class="hud-item hud-item-wide">
+        <span class="hud-label">CURRENT LEVEL</span>
+        <span class="hud-value" id="hudLevel">1/5 &bull; Safehouse Training</span>
       </div>
       <div class="hud-item">
-        <span class="hud-label">OBJECTIVE</span>
-        <span class="hud-value" id="hudObjective">Reach Extraction</span>
+        <span class="hud-label">GAME STATUS</span>
+        <span class="hud-value status-safe" id="hudStatus">PLAYING</span>
       </div>
       <div class="hud-item">
-        <span class="hud-label">INTEL</span>
-        <span class="hud-value tabular" id="hudIntel">0 / 3</span>
+        <span class="hud-label">GUARD DETECTION</span>
+        <span class="hud-value status-safe" id="hudDetection">UNDETECTED</span>
       </div>
       <div class="hud-item">
-        <span class="hud-label">TIME</span>
-        <span class="hud-value tabular" id="hudTimer">00:00</span>
+        <span class="hud-label">SCORE</span>
+        <span class="hud-value tabular" id="hudScore">0</span>
+      </div>
+      <div class="hud-item">
+        <span class="hud-label">TIME LEFT</span>
+        <span class="hud-value tabular" id="hudTimer">01:15</span>
       </div>
     </section>
 
-    <!-- Main 960x600 HTML5 Canvas Viewport -->
+    <!-- Main 960x600 HTML5 Canvas Viewport + Overlay Screens -->
     <main class="canvas-frame">
       <canvas id="gameCanvas" width="960" height="600">
         Your browser does not support the HTML5 Canvas element. Please use Google Chrome.
       </canvas>
+
+      <div class="game-overlay hidden" id="gameOverlay" role="dialog" aria-live="polite" aria-labelledby="overlayTitle">
+        <div class="overlay-card" id="overlayCard">
+          <span class="overlay-badge" id="overlayBadge">SECTOR CLEAR</span>
+          <h2 class="overlay-title" id="overlayTitle">Level Complete</h2>
+          <p class="overlay-message" id="overlayMessage">You reached the extraction point undetected.</p>
+          <div class="overlay-stats" id="overlayStats"></div>
+          <div class="overlay-actions">
+            <button type="button" class="action-btn btn-primary hidden" id="btnNextLevel">
+              Next Level &rarr;
+            </button>
+            <button type="button" class="action-btn btn-secondary" id="btnOverlayRestart">
+              Restart Level
+            </button>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- Footer Controls & Info Bar -->
@@ -51,7 +85,7 @@
         <span><kbd>WASD</kbd> / <kbd>Arrows</kbd> Move</span>
         <span><kbd>Shift</kbd> Sneak</span>
         <span><kbd>-</kbd> / <kbd>+</kbd> Speed</span>
-        <span><kbd>E</kbd> Interact</span>
+        <span><kbd>R</kbd> Restart</span>
       </div>
       <div class="footer-right">
         <label class="speed-control" for="speedSlider">

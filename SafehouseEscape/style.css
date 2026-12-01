@@ -1,6 +1,6 @@
 /* =========================================================
-   Safehouse Escape — Phase 2 Stylesheet
-   Single-screen 960x600 pixel-art stealth environment
+   Safehouse Escape — Phase 6 Stylesheet
+   5-Level Stealth Escape Game on a 960x600 Pixel-Art Canvas
    ========================================================= */
 
 *,
@@ -57,7 +57,7 @@ body {
   gap: 8px;
 }
 
-/* Header: Title & Phase Badge */
+/* Header: Title, Level Selector & Restart */
 .game-header {
   display: flex;
   align-items: center;
@@ -86,15 +86,99 @@ body {
 }
 
 .game-title {
-  font-size: 1.25rem;
+  font-size: 1.22rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-primary);
 }
 
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.level-selector {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lvl-btn {
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-family: Consolas, "Courier New", monospace;
+  color: var(--text-muted);
+  background-color: var(--bg-panel-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.lvl-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--accent-cyan);
+}
+
+.lvl-btn.active {
+  color: #071124;
+  background-color: var(--accent-cyan);
+  border-color: var(--accent-cyan);
+}
+
+.lvl-btn.completed:not(.active) {
+  color: var(--accent-emerald);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.lvl-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.action-btn {
+  padding: 5px 12px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-panel-alt);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.action-btn:hover {
+  border-color: var(--accent-cyan);
+  background-color: #1c283a;
+}
+
+.action-btn:active {
+  transform: translateY(1px);
+}
+
+.action-btn.btn-primary {
+  background-color: var(--accent-emerald);
+  border-color: #34d399;
+  color: #041e16;
+}
+
+.action-btn.btn-primary:hover {
+  background-color: #34d399;
+}
+
+.action-btn.btn-secondary {
+  background-color: #1e293b;
+  border-color: #334155;
+}
+
 .build-status {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--accent-emerald);
   letter-spacing: 0.03em;
   font-weight: 600;
@@ -103,7 +187,7 @@ body {
 /* HUD Bar */
 .hud-bar {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: 1.55fr repeat(4, minmax(0, 1fr));
   gap: 8px;
   background-color: var(--bg-panel-alt);
   border: 1px solid var(--border-subtle);
@@ -116,19 +200,23 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
 }
 
 .hud-label {
-  font-size: 0.65rem;
+  font-size: 0.63rem;
   font-weight: 600;
   letter-spacing: 0.09em;
   color: var(--text-muted);
 }
 
 .hud-value {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hud-value.tabular {
@@ -149,6 +237,7 @@ body {
 
 /* Canvas Viewport Container */
 .canvas-frame {
+  position: relative;
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
@@ -164,7 +253,7 @@ body {
 /* Keep exact 960x600 internal resolution, crisp pixel-art scaling, and zero scrolling */
 #gameCanvas {
   display: block;
-  width: min(960px, 100%, calc((100dvh - 165px) * 1.6));
+  width: min(960px, 100%, calc((100dvh - 175px) * 1.6));
   height: auto;
   max-height: 100%;
   aspect-ratio: 960 / 600;
@@ -172,6 +261,112 @@ body {
   image-rendering: -moz-crisp-edges;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
+}
+
+/* In-Canvas Overlay Screens (Level Clear / Game Over / Final Victory) */
+.game-overlay {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(5, 8, 15, 0.78);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 10;
+}
+
+.game-overlay.hidden {
+  display: none;
+}
+
+.overlay-card {
+  width: 100%;
+  max-width: 440px;
+  background-color: #101826;
+  border: 1px solid #2b3b54;
+  border-radius: 10px;
+  padding: 22px 24px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.overlay-card.state-win {
+  border-color: rgba(16, 185, 129, 0.6);
+}
+
+.overlay-card.state-lose {
+  border-color: rgba(239, 68, 68, 0.6);
+}
+
+.overlay-card.state-victory {
+  border-color: rgba(245, 158, 11, 0.7);
+}
+
+.overlay-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background-color: rgba(16, 185, 129, 0.16);
+  color: var(--accent-emerald);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.overlay-card.state-lose .overlay-badge {
+  background-color: rgba(239, 68, 68, 0.16);
+  color: var(--accent-red);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.overlay-card.state-victory .overlay-badge {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: var(--accent-amber);
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.overlay-title {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.overlay-message {
+  font-size: 0.92rem;
+  color: var(--text-muted);
+  max-width: 360px;
+}
+
+.overlay-stats {
+  width: 100%;
+  background-color: #0b111b;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  display: flex;
+  justify-content: space-around;
+  gap: 8px;
+}
+
+.overlay-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.hidden {
+  display: none !important;
 }
 
 /* Footer Controls & Resolution Bar */
@@ -243,13 +438,17 @@ kbd {
   color: var(--accent-cyan);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .hud-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .hud-item-wide {
+    grid-column: 1 / -1;
+  }
+
   #gameCanvas {
-    width: min(960px, 100%, calc((100dvh - 210px) * 1.6));
+    width: min(960px, 100%, calc((100dvh - 235px) * 1.6));
   }
 }
 
