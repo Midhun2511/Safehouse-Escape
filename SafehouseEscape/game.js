@@ -1,12 +1,12 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 9: Stealth and Hiding System
+ * Safehouse Escape — Phase 10: Security Camera System
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
  * - Obstacle-aware guard patrols, vision cones, crouching & hiding
- * - Raycast-occluded cameras and moving hazards
+ * - Sweeping, obstacle-occluded security cameras and moving hazards
  * - Countdown timer, scoring, level unlocking, and Win/Game Over/Victory UI
  */
 
@@ -265,7 +265,7 @@ const LEVEL_CONFIGS = [
   {
     id: 2,
     name: "Guarded Corridor",
-    subtitle: "3 Guards • Faster Patrols",
+    subtitle: "3 Guards • 2 Cameras • Faster Patrols",
     timeLimit: 80,
     map: [
       "########################",
@@ -347,7 +347,28 @@ const LEVEL_CONFIGS = [
         ]
       }
     ],
-    cameras: [],
+    cameras: [
+      {
+        id: "cam2_west",
+        col: 8.5,
+        row: 5.5,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.85,
+        sweepSpeed: 1.1,
+        range: 175,
+        fov: 0.52
+      },
+      {
+        id: "cam2_east",
+        col: 16.5,
+        row: 5.5,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.85,
+        sweepSpeed: 1.2,
+        range: 175,
+        fov: 0.52
+      }
+    ],
     hazards: []
   },
   {
@@ -437,7 +458,7 @@ const LEVEL_CONFIGS = [
       {
         id: "cam3_hub",
         col: 13.5,
-        row: 4.9,
+        row: 5.2,
         baseAngle: Math.PI / 2,
         sweepAngle: 0.85,
         sweepSpeed: 1.1,
@@ -694,7 +715,7 @@ const LEVEL_CONFIGS = [
       {
         id: "cam5_center",
         col: 11.5,
-        row: 4.9,
+        row: 5.2,
         baseAngle: Math.PI * 0.5,
         sweepAngle: 0.75,
         sweepSpeed: 1.25,
@@ -760,7 +781,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 9: Stealth and Hiding System",
+  phase: "Phase 10: Security Camera System",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
@@ -770,6 +791,7 @@ const gameState = {
   playState: "PLAYING", // "PLAYING" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
   detectionLevel: 0, // 0..1 guard/camera proximity awareness
   detectionStatus: "UNDETECTED",
+  cameraStatus: "NO CAMERAS",
   elapsedSeconds: 0,
   lastTimestamp: 0,
   pulseTime: 0
@@ -810,6 +832,7 @@ const hudElements = {
   level: null,
   status: null,
   detection: null,
+  camera: null,
   stealth: null,
   hiding: null,
   score: null,
@@ -975,6 +998,18 @@ function updateHUD() {
       setHudTone(hudElements.detection, "status-caution");
     } else {
       setHudTone(hudElements.detection, "status-safe");
+    }
+  }
+
+  if (hudElements.camera) {
+    const cameraStatus = gameState.cameraStatus;
+    hudElements.camera.textContent = cameraStatus;
+    if (cameraStatus === "DETECTED") {
+      setHudTone(hudElements.camera, "status-alert");
+    } else if (cameraStatus === "NEARBY" || cameraStatus === "OCCLUDED") {
+      setHudTone(hudElements.camera, "status-caution");
+    } else {
+      setHudTone(hudElements.camera, "status-safe");
     }
   }
 
@@ -1632,17 +1667,17 @@ function drawSpriteEntity(context, sheet, entity) {
  * Check whether a world point is blocked by a wall or solid obstacle.
  * @param {number} wx
  * @param {number} wy
- * @param {boolean} blockByCover
+ * @param {boolean} blockByObstacles
  * @returns {boolean}
  */
-function isPointOccluding(wx, wy, blockByCover = true) {
+function isPointOccluding(wx, wy, blockByObstacles = true) {
   const col = Math.floor(wx / GRID_SIZE);
   const row = Math.floor(wy / GRID_SIZE);
   if (getTile(col, row) === TILE_TYPES.WALL) {
     return true;
   }
 
-  if (!blockByCover) {
+  if (!blockByObstacles) {
     return false;
   }
 
@@ -1676,15 +1711,15 @@ function isPointOccluding(wx, wy, blockByCover = true) {
 }
 
 /**
- * Cast a ray from (ox, oy) along angle up to maxRange, stopping at walls or opaque cover.
+ * Cast a ray from (ox, oy) along angle up to maxRange, stopping at walls or solid obstacles.
  * @param {number} ox
  * @param {number} oy
  * @param {number} angle
  * @param {number} maxRange
- * @param {boolean} blockByCover
+ * @param {boolean} blockByObstacles
  * @returns {{x:number, y:number}}
  */
-function castVisionRay(ox, oy, angle, maxRange, blockByCover = true) {
+function castVisionRay(ox, oy, angle, maxRange, blockByObstacles = true) {
   const step = 6;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
@@ -1692,7 +1727,7 @@ function castVisionRay(ox, oy, angle, maxRange, blockByCover = true) {
   for (let dist = step; dist <= maxRange; dist += step) {
     const pxPos = ox + cos * dist;
     const pyPos = oy + sin * dist;
-    if (isPointOccluding(pxPos, pyPos, blockByCover)) {
+    if (isPointOccluding(pxPos, pyPos, blockByObstacles)) {
       return {
         x: ox + cos * (dist - step * 0.5),
         y: oy + sin * (dist - step * 0.5)
@@ -1712,10 +1747,10 @@ function castVisionRay(ox, oy, angle, maxRange, blockByCover = true) {
  * @param {number} oy
  * @param {number} tx
  * @param {number} ty
- * @param {boolean} blockByCover
+ * @param {boolean} blockByObstacles
  * @returns {boolean}
  */
-function hasLineOfSight(ox, oy, tx, ty, blockByCover = true) {
+function hasLineOfSight(ox, oy, tx, ty, blockByObstacles = true) {
   const dx = tx - ox;
   const dy = ty - oy;
   const dist = Math.hypot(dx, dy);
@@ -1726,7 +1761,7 @@ function hasLineOfSight(ox, oy, tx, ty, blockByCover = true) {
   const uy = dy / dist;
 
   for (let d = step; d < dist; d += step) {
-    if (isPointOccluding(ox + ux * d, oy + uy * d, blockByCover)) {
+    if (isPointOccluding(ox + ux * d, oy + uy * d, blockByObstacles)) {
       return false;
     }
   }
@@ -1788,11 +1823,11 @@ function drawVisionCone(context, ox, oy, centerAngle, fov, range, fillStyle, str
 function drawCameras(context) {
   for (const cam of levelData.cameras) {
     const fill = cam.triggered
-      ? "rgba(239, 68, 68, 0.35)"
-      : "rgba(239, 68, 68, 0.16)";
+      ? "rgba(245, 158, 11, 0.38)"
+      : "rgba(250, 204, 21, 0.2)";
     const stroke = cam.triggered
-      ? "rgba(248, 113, 113, 0.85)"
-      : "rgba(239, 68, 68, 0.45)";
+      ? "rgba(251, 191, 36, 0.95)"
+      : "rgba(253, 224, 71, 0.72)";
 
     drawVisionCone(context, cam.x, cam.y, cam.currentAngle, cam.fov, cam.range, fill, stroke);
 
@@ -1804,7 +1839,7 @@ function drawCameras(context) {
     context.fillRect(-7, -6, 15, 12);
     context.fillStyle = PALETTE.metalMid;
     context.fillRect(-5, -4, 11, 8);
-    context.fillStyle = cam.triggered ? PALETTE.redBright : PALETTE.red;
+    context.fillStyle = cam.triggered ? PALETTE.redBright : "#fde047";
     context.fillRect(4, -2, 3, 4);
     context.restore();
   }
@@ -2697,26 +2732,37 @@ function updateGuards(deltaSeconds) {
 function updateCameras(deltaSeconds) {
   const pxCenter = player.x + player.radius;
   const pyCenter = player.y + player.radius;
+  let cameraStatus = levelData.cameras.length > 0 ? "CLEAR" : "NO CAMERAS";
 
   for (const cam of levelData.cameras) {
     cam.sweepPhase += cam.sweepSpeed * deltaSeconds;
     cam.currentAngle = cam.baseAngle + Math.sin(cam.sweepPhase) * cam.sweepAngle;
+    cam.triggered = false;
 
     const dist = Math.hypot(pxCenter - cam.x, pyCenter - cam.y);
-    if (dist <= cam.range) {
-      const angleToPlayer = Math.atan2(pyCenter - cam.y, pxCenter - cam.x);
-      if (
-        angleDiff(angleToPlayer, cam.currentAngle) <= cam.fov / 2 &&
-        hasLineOfSight(cam.x, cam.y, pxCenter, pyCenter, true)
-      ) {
-        cam.triggered = true;
-        gameState.detectionStatus = "DETECTED";
-        triggerGameOver("Detected by a security camera!");
-        return;
-      }
+    if (dist > cam.range) {
+      continue;
     }
-    cam.triggered = false;
+
+    cameraStatus = "NEARBY";
+    const angleToPlayer = Math.atan2(pyCenter - cam.y, pxCenter - cam.x);
+    if (angleDiff(angleToPlayer, cam.currentAngle) > cam.fov / 2) {
+      continue;
+    }
+
+    if (!hasLineOfSight(cam.x, cam.y, pxCenter, pyCenter, true)) {
+      cameraStatus = "OCCLUDED";
+      continue;
+    }
+
+    cam.triggered = true;
+    gameState.cameraStatus = "DETECTED";
+    gameState.detectionStatus = "DETECTED";
+    triggerGameOver("Detected by a security camera!");
+    return;
   }
+
+  gameState.cameraStatus = cameraStatus;
 }
 
 /**
@@ -2925,6 +2971,7 @@ function loadLevel(levelIndex) {
   gameState.timeRemaining = cfg.timeLimit;
   gameState.detectionLevel = 0;
   gameState.detectionStatus = "UNDETECTED";
+  gameState.cameraStatus = cfg.cameras.length > 0 ? "CLEAR" : "NO CAMERAS";
 
   levelData.config = cfg;
   levelData.map = cfg.map;
@@ -3333,6 +3380,7 @@ function init() {
   hudElements.level = document.getElementById("hudLevel");
   hudElements.status = document.getElementById("hudStatus");
   hudElements.detection = document.getElementById("hudDetection");
+  hudElements.camera = document.getElementById("hudCamera");
   hudElements.stealth = document.getElementById("hudStealth");
   hudElements.hiding = document.getElementById("hudHiding");
   hudElements.score = document.getElementById("hudScore");
@@ -3360,7 +3408,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 9 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 10 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);
