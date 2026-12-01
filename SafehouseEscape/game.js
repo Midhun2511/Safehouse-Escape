@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 10: Security Camera System
+ * Safehouse Escape — Phase 12: Safehouse Training
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
@@ -178,8 +178,8 @@ const LEVEL_CONFIGS = [
   {
     id: 1,
     name: "Safehouse Training",
-    subtitle: "2 Guards • Basic Patrols",
-    timeLimit: 75,
+    subtitle: "2 Guards • Training Patrols",
+    timeLimit: 90,
     map: [
       "########################",
       "#_______#..#~~~~~#=====#",
@@ -238,9 +238,9 @@ const LEVEL_CONFIGS = [
     guards: [
       {
         id: "g1_corr",
-        speed: 78,
-        visionRange: 95,
-        waitTime: 0.45,
+        speed: 68,
+        visionRange: 85,
+        waitTime: 0.55,
         waypoints: [
           { col: 4, row: 8 },
           { col: 19, row: 8 }
@@ -248,9 +248,9 @@ const LEVEL_CONFIGS = [
       },
       {
         id: "g1_sec",
-        speed: 82,
-        visionRange: 95,
-        waitTime: 0.4,
+        speed: 70,
+        visionRange: 85,
+        waitTime: 0.55,
         waypoints: [
           { col: 12, row: 2 },
           { col: 15, row: 2 },
@@ -800,13 +800,13 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 10: Security Camera System",
+  phase: "Phase 12: Safehouse Training",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
   levelBestScores: {},
   totalScore: 0,
-  timeRemaining: 75,
+  timeRemaining: 90,
   playState: "PLAYING", // "PLAYING" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
   detectionLevel: 0, // 0..1 guard/camera proximity awareness
   detectionStatus: "UNDETECTED",
@@ -848,6 +848,7 @@ let collisionQueryId = 0;
 
 const hudElements = {
   buildStatus: null,
+  tutorialHint: null,
   level: null,
   status: null,
   detection: null,
@@ -990,6 +991,9 @@ function updateHUD() {
   }
   if (hudElements.buildStatus) {
     hudElements.buildStatus.textContent = cfg.subtitle;
+  }
+  if (hudElements.tutorialHint) {
+    hudElements.tutorialHint.classList.toggle("hidden", cfg.id !== 1);
   }
 
   if (hudElements.status) {
@@ -3396,6 +3400,7 @@ function init() {
   ctx.imageSmoothingEnabled = false;
 
   hudElements.buildStatus = document.getElementById("buildStatus");
+  hudElements.tutorialHint = document.getElementById("tutorialHint");
   hudElements.level = document.getElementById("hudLevel");
   hudElements.status = document.getElementById("hudStatus");
   hudElements.detection = document.getElementById("hudDetection");
@@ -3427,7 +3432,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 10 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 12 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);

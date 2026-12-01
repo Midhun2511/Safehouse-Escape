@@ -1,5 +1,5 @@
 /* =========================================================
-   Safehouse Escape — Phase 10 Stylesheet
+   Safehouse Escape — Phase 12 Stylesheet
    5-Level Stealth Escape Game on a 960x600 Pixel-Art Canvas
    ========================================================= */
 
@@ -235,6 +235,30 @@ body {
   color: var(--accent-red);
 }
 
+.tutorial-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background-color: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.tutorial-badge {
+  color: var(--accent-emerald);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.tutorial-hint p {
+  line-height: 1.4;
+}
+
 /* Canvas Viewport Container */
 .canvas-frame {
   position: relative;
@@ -443,12 +467,16 @@ kbd {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .tutorial-hint {
+    align-items: flex-start;
+  }
+
   .hud-item-wide {
     grid-column: 1 / -1;
   }
 
   #gameCanvas {
-    width: min(960px, 100%, calc((100dvh - 235px) * 1.6));
+    width: min(960px, 100%, calc((100dvh - 275px) * 1.6));
   }
 }
 
