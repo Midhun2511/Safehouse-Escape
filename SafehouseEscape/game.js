@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 16: Main Menu and Game Controls
+ * Safehouse Escape — Phase 17: Audio System
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
@@ -871,7 +871,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 16: Main Menu and Game Controls",
+  phase: "Phase 17: Audio System",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
@@ -969,8 +969,289 @@ const hudElements = {
   btnOpenInstructions: null,
   btnLevelsBack: null,
   btnInstructionsBack: null,
-  menuLevelButtons: []
+  menuLevelButtons: [],
+  audioVolumeSlider: null,
+  audioVolumeValue: null,
+  btnAudioMute: null,
+  menuAudioVolumeSlider: null,
+  menuAudioVolumeValue: null,
+  btnMenuAudioMute: null
 };
+
+const audioState = {
+  context: null,
+  masterGain: null,
+  musicGain: null,
+  sfxGain: null,
+  musicTimerId: null,
+  musicNoteIndex: 0,
+  masterVolume: 0.4,
+  muted: false,
+  unavailable: false,
+  playerFootstepTimer: 0,
+  guardFootstepTimer: 0,
+  lastAlarmAt: -Infinity
+};
+
+/**
+ * Create the shared Web Audio graph after the first user gesture.
+ * @returns {AudioContext|null}
+ */
+function getAudioContext() {
+  if (audioState.context || audioState.unavailable) return audioState.context;
+
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) {
+    audioState.unavailable = true;
+    console.error("Audio initialization failed: this browser does not support the Web Audio API.");
+    updateAudioControls();
+    return null;
+  }
+
+  try {
+    const context = new AudioContextConstructor();
+    const masterGain = context.createGain();
+    const musicGain = context.createGain();
+    const sfxGain = context.createGain();
+
+    masterGain.gain.value = audioState.muted ? 0 : audioState.masterVolume;
+    musicGain.gain.value = 0.62;
+    sfxGain.gain.value = 1;
+    musicGain.connect(masterGain);
+    sfxGain.connect(masterGain);
+    masterGain.connect(context.destination);
+
+    audioState.context = context;
+    audioState.masterGain = masterGain;
+    audioState.musicGain = musicGain;
+    audioState.sfxGain = sfxGain;
+    return context;
+  } catch (error) {
+    audioState.unavailable = true;
+    console.error("Audio initialization failed while creating the Web Audio graph.", error);
+    updateAudioControls();
+    return null;
+  }
+}
+
+/**
+ * Keep the audio controls synchronized with the current master volume and mute state.
+ */
+function updateAudioControls() {
+  const volumeText = `${Math.round(audioState.masterVolume * 100)}%`;
+  for (const slider of [hudElements.audioVolumeSlider, hudElements.menuAudioVolumeSlider]) {
+    if (!slider) continue;
+    slider.value = String(Math.round(audioState.masterVolume * 100));
+    slider.disabled = audioState.unavailable;
+  }
+  for (const value of [hudElements.audioVolumeValue, hudElements.menuAudioVolumeValue]) {
+    if (value) value.textContent = volumeText;
+  }
+  for (const button of [hudElements.btnAudioMute, hudElements.btnMenuAudioMute]) {
+    if (!button) continue;
+    button.textContent = audioState.muted ? "Unmute" : "Mute";
+    button.setAttribute("aria-pressed", String(audioState.muted));
+    button.title = audioState.muted ? "Unmute game audio" : "Mute game audio";
+    button.disabled = audioState.unavailable;
+  }
+}
+
+/**
+ * Unlock audio playback from a browser-approved user gesture and start the original music loop.
+ */
+function activateAudio() {
+  const context = getAudioContext();
+  if (!context) return;
+
+  if (context.state === "suspended") {
+    context.resume()
+      .then(startBackgroundMusic)
+      .catch((error) => console.error("Audio playback could not be resumed.", error));
+  } else {
+    startBackgroundMusic();
+  }
+}
+
+function startBackgroundMusic() {
+  const context = audioState.context;
+  if (!context || !audioState.musicGain || audioState.musicTimerId !== null) return;
+
+  const addDrone = (frequency, amplitude) => {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = frequency;
+    gain.gain.value = amplitude;
+    oscillator.connect(gain);
+    gain.connect(audioState.musicGain);
+    oscillator.start();
+  };
+  addDrone(55, 0.12);
+  addDrone(82.41, 0.045);
+
+  const notes = [110, 0, 164.81, 0, 146.83, 0, 130.81, 0, 196, 0, 164.81, 0, 146.83, 0, 130.81, 0];
+  const playNextNote = () => {
+    const frequency = notes[audioState.musicNoteIndex % notes.length];
+    audioState.musicNoteIndex += 1;
+    if (frequency > 0) {
+      playTone(frequency, 0.42, "triangle", 0.045, 0, audioState.musicGain);
+    }
+  };
+
+  playNextNote();
+  audioState.musicTimerId = window.setInterval(playNextNote, 650);
+}
+
+/**
+ * Schedule one enveloped oscillator tone through the requested audio bus.
+ * @param {number} frequency
+ * @param {number} duration
+ * @param {OscillatorType} waveform
+ * @param {number} amplitude
+ * @param {number} delay
+ * @param {GainNode|null} destination
+ */
+function playTone(
+  frequency,
+  duration,
+  waveform = "sine",
+  amplitude = 0.1,
+  delay = 0,
+  destination = audioState.sfxGain
+) {
+  const context = audioState.context;
+  if (!context || !destination || audioState.muted) return;
+
+  const oscillator = context.createOscillator();
+  const envelope = context.createGain();
+  const startAt = context.currentTime + delay;
+  const endAt = startAt + duration;
+
+  oscillator.type = waveform;
+  oscillator.frequency.setValueAtTime(frequency, startAt);
+  envelope.gain.setValueAtTime(0.0001, startAt);
+  envelope.gain.exponentialRampToValueAtTime(Math.max(0.0002, amplitude), startAt + 0.015);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, endAt);
+  oscillator.connect(envelope);
+  envelope.connect(destination);
+  oscillator.start(startAt);
+  oscillator.stop(endAt + 0.02);
+}
+
+function playButtonSound() {
+  playTone(680, 0.065, "sine", 0.07);
+}
+
+function playDetectionAlarm() {
+  const context = audioState.context;
+  if (!context || context.currentTime - audioState.lastAlarmAt < 1.1) return;
+  audioState.lastAlarmAt = context.currentTime;
+  playTone(880, 0.16, "square", 0.09);
+  playTone(660, 0.2, "square", 0.09, 0.18);
+  playTone(880, 0.16, "square", 0.09, 0.42);
+}
+
+function playEscapeSuccessSound() {
+  playTone(523.25, 0.18, "triangle", 0.12);
+  playTone(659.25, 0.18, "triangle", 0.12, 0.16);
+  playTone(783.99, 0.3, "triangle", 0.13, 0.32);
+}
+
+function playFailureSound() {
+  playTone(392, 0.22, "sawtooth", 0.11);
+  playTone(293.66, 0.34, "sawtooth", 0.1, 0.2);
+}
+
+function playFootstepSound(isGuard, quiet = false, loudness = 1) {
+  const context = audioState.context;
+  if (!context || !audioState.sfxGain || audioState.muted) return;
+
+  const sampleCount = Math.floor(context.sampleRate * 0.075);
+  const buffer = context.createBuffer(1, sampleCount, context.sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    samples[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+  }
+
+  const source = context.createBufferSource();
+  const filter = context.createBiquadFilter();
+  const envelope = context.createGain();
+  const startAt = context.currentTime;
+  const volume = (isGuard ? 0.11 : quiet ? 0.045 : 0.085) * loudness;
+
+  filter.type = "lowpass";
+  filter.frequency.value = isGuard ? 360 : 900;
+  envelope.gain.setValueAtTime(Math.max(0.0001, volume), startAt);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.075);
+  source.buffer = buffer;
+  source.connect(filter);
+  filter.connect(envelope);
+  envelope.connect(audioState.sfxGain);
+  source.start(startAt);
+  source.stop(startAt + 0.08);
+}
+
+function updateFootstepAudio(deltaSeconds) {
+  if (player.isMoving && !player.isHidden) {
+    audioState.playerFootstepTimer += deltaSeconds;
+    const interval = player.isSneaking || player.isCrouching ? 0.52 : 0.36;
+    if (audioState.playerFootstepTimer >= interval) {
+      audioState.playerFootstepTimer %= interval;
+      playFootstepSound(false, player.isSneaking || player.isCrouching);
+    }
+  } else {
+    audioState.playerFootstepTimer = 0;
+  }
+
+  const movingGuards = levelData.guards.filter((guard) => guard.isMoving);
+  if (movingGuards.length > 0) {
+    audioState.guardFootstepTimer += deltaSeconds;
+    if (audioState.guardFootstepTimer >= 0.56) {
+      audioState.guardFootstepTimer %= 0.56;
+      let closestDistance = Infinity;
+      for (const guard of movingGuards) {
+        const distance = Math.hypot(
+          guard.x + guard.width / 2 - (player.x + player.radius),
+          guard.y + guard.height / 2 - (player.y + player.radius)
+        );
+        closestDistance = Math.min(closestDistance, distance);
+      }
+      playFootstepSound(true, false, Math.max(0.12, 1 - closestDistance / 650));
+    }
+  } else {
+    audioState.guardFootstepTimer = 0;
+  }
+}
+
+function setAudioVolume(percent) {
+  const value = Number(percent);
+  if (!Number.isFinite(value)) {
+    console.error("Audio volume must be a finite number.");
+    return;
+  }
+
+  audioState.masterVolume = Math.max(0, Math.min(1, value / 100));
+  if (audioState.masterGain && audioState.context) {
+    audioState.masterGain.gain.setTargetAtTime(
+      audioState.muted ? 0 : audioState.masterVolume,
+      audioState.context.currentTime,
+      0.025
+    );
+  }
+  updateAudioControls();
+}
+
+function toggleAudioMute() {
+  audioState.muted = !audioState.muted;
+  if (audioState.masterGain && audioState.context) {
+    audioState.masterGain.gain.setTargetAtTime(
+      audioState.muted ? 0 : audioState.masterVolume,
+      audioState.context.currentTime,
+      0.025
+    );
+  }
+  updateAudioControls();
+}
 
 /**
  * Draw an integer-aligned rectangle on a 2px pixel-art sub-grid relative to (ox, oy).
@@ -2858,11 +3139,13 @@ function updateGuards(deltaSeconds) {
     radius: player.radius
   };
 
+  const previousDetectionStatus = gameState.detectionStatus;
   let maxAlert = 0;
   let nearbyWarning = false;
 
   for (const guard of levelData.guards) {
     const move = advanceGuardPatrol(guard, deltaSeconds);
+    guard.isMoving = move.moving;
 
     if (move.moving && (move.dx !== 0 || move.dy !== 0)) {
       if (Math.abs(move.dx) >= Math.abs(move.dy)) {
@@ -2935,6 +3218,10 @@ function updateGuards(deltaSeconds) {
     gameState.detectionStatus = "CAUTION";
   } else {
     gameState.detectionStatus = "UNDETECTED";
+  }
+
+  if (gameState.detectionStatus === "DANGER" && previousDetectionStatus !== "DANGER") {
+    playDetectionAlarm();
   }
 }
 
@@ -3100,6 +3387,7 @@ function hideOverlay() {
  */
 function completeCurrentLevel() {
   if (gameState.playState !== "PLAYING") return;
+  playEscapeSuccessSound();
 
   const cfg = levelData.config;
   const timeBonus = Math.floor(Math.max(0, gameState.timeRemaining) * 15);
@@ -3163,6 +3451,10 @@ function startNewGame(levelIndex = 0) {
  */
 function triggerGameOver(reason) {
   if (gameState.playState !== "PLAYING") return;
+  if (/guard|camera/i.test(reason)) {
+    playDetectionAlarm();
+  }
+  playFailureSound();
   gameState.playState = "GAME_OVER";
   gameState.missionMessage = reason;
   clearInputState();
@@ -3192,6 +3484,8 @@ function loadLevel(levelIndex) {
   gameState.detectionLevel = 0;
   gameState.detectionStatus = "UNDETECTED";
   gameState.cameraStatus = cfg.cameras.length > 0 ? "CLEAR" : "NO CAMERAS";
+  audioState.playerFootstepTimer = 0;
+  audioState.guardFootstepTimer = 0;
 
   levelData.config = cfg;
   levelData.map = cfg.map;
@@ -3259,7 +3553,8 @@ function loadLevel(levelIndex) {
       facing: "right",
       alertLevel: 0,
       animTimer: 0,
-      animFrame: 0
+      animFrame: 0,
+      isMoving: false
     };
 
     guard.waypoints = guard.waypoints.map((waypoint) => {
@@ -3565,6 +3860,16 @@ function clearInputState() {
  * Attach keyboard, focus, speed-slider, and level-management button listeners.
  */
 function bindInputListeners() {
+  document.addEventListener("pointerdown", activateAudio, true);
+  document.addEventListener("keydown", activateAudio, true);
+  document.addEventListener("click", (event) => {
+    const clickedButton =
+      event.target instanceof Element ? event.target.closest("button") : null;
+    if (clickedButton && !clickedButton.disabled) {
+      playButtonSound();
+    }
+  });
+
   window.addEventListener("keydown", (event) => handleKeyEvent(event, true));
   window.addEventListener("keyup", (event) => handleKeyEvent(event, false));
   window.addEventListener("blur", clearInputState);
@@ -3581,6 +3886,17 @@ function bindInputListeners() {
     hudElements.speedSlider.addEventListener("change", (event) => {
       event.target.blur();
     });
+  }
+
+  for (const slider of [hudElements.audioVolumeSlider, hudElements.menuAudioVolumeSlider]) {
+    if (slider) {
+      slider.addEventListener("input", (event) => {
+        setAudioVolume(event.currentTarget.value);
+      });
+    }
+  }
+  for (const button of [hudElements.btnAudioMute, hudElements.btnMenuAudioMute]) {
+    if (button) button.addEventListener("click", toggleAudioMute);
   }
 
   for (const btn of hudElements.levelButtons) {
@@ -3696,6 +4012,7 @@ function update(deltaSeconds) {
   updatePlayer(deltaSeconds);
   updateGuards(deltaSeconds);
   if (gameState.playState !== "PLAYING") return;
+  updateFootstepAudio(deltaSeconds);
 
   updateCameras(deltaSeconds);
   if (gameState.playState !== "PLAYING") return;
@@ -3777,6 +4094,12 @@ function init() {
   hudElements.hiding = document.getElementById("hudHiding");
   hudElements.score = document.getElementById("hudScore");
   hudElements.timer = document.getElementById("hudTimer");
+  hudElements.audioVolumeSlider = document.getElementById("audioVolume");
+  hudElements.audioVolumeValue = document.getElementById("audioVolumeValue");
+  hudElements.btnAudioMute = document.getElementById("btnAudioMute");
+  hudElements.menuAudioVolumeSlider = document.getElementById("menuAudioVolume");
+  hudElements.menuAudioVolumeValue = document.getElementById("menuAudioVolumeValue");
+  hudElements.btnMenuAudioMute = document.getElementById("btnMenuAudioMute");
   hudElements.btnPause = document.getElementById("btnPause");
   hudElements.btnMainMenu = document.getElementById("btnMainMenu");
   hudElements.resolutionInfo = document.getElementById("resolutionInfo");
@@ -3809,6 +4132,7 @@ function init() {
     document.querySelectorAll("#menuLevelList .menu-level-btn")
   );
 
+  updateAudioControls();
   playerSpriteSheet = buildCharacterSpriteSheet(PLAYER_SPRITE_THEME);
   guardSpriteSheet = buildCharacterSpriteSheet(GUARD_SPRITE_THEME);
 
@@ -3818,7 +4142,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 16 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 17 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);

@@ -31,7 +31,7 @@
           Restart Level
         </button>
         <button type="button" class="action-btn" id="btnMainMenu">Main Menu</button>
-        <div class="build-status" id="buildStatus">Phase 16 &bull; Main Menu and Controls</div>
+        <div class="build-status" id="buildStatus">Phase 17 &bull; Audio System</div>
       </div>
     </header>
 
@@ -143,6 +143,24 @@
           />
           <span class="speed-value tabular" id="speedValue">180 px/s</span>
         </label>
+        <div class="audio-controls" aria-label="Audio controls">
+          <label class="audio-volume-control" for="audioVolume">
+            <span class="audio-label">VOLUME</span>
+            <input
+              type="range"
+              id="audioVolume"
+              min="0"
+              max="100"
+              step="1"
+              value="40"
+              aria-label="Game audio volume"
+            />
+            <span class="audio-volume-value tabular" id="audioVolumeValue">40%</span>
+          </label>
+          <button type="button" class="action-btn audio-mute-btn" id="btnAudioMute" aria-pressed="false">
+            Mute
+          </button>
+        </div>
         <div class="resolution-info" id="resolutionInfo">960 &times; 600 Canvas</div>
       </div>
     </footer>
@@ -157,6 +175,14 @@
         <button type="button" class="action-btn btn-primary menu-action" id="btnPlayGame">Play Game</button>
         <button type="button" class="action-btn btn-secondary menu-action" id="btnOpenLevelSelection">Level Selection</button>
         <button type="button" class="action-btn btn-secondary menu-action" id="btnOpenInstructions">Instructions</button>
+      </div>
+      <div class="menu-audio-controls" aria-label="Audio settings">
+        <label class="menu-audio-volume-control" for="menuAudioVolume">
+          <span>MASTER VOLUME</span>
+          <input type="range" id="menuAudioVolume" min="0" max="100" step="1" value="40" aria-label="Menu audio volume" />
+          <span class="tabular" id="menuAudioVolumeValue">40%</span>
+        </label>
+        <button type="button" class="action-btn audio-mute-btn" id="btnMenuAudioMute" aria-pressed="false">Mute</button>
       </div>
       <p class="menu-footnote">Five missions. One clean escape.</p>
     </section>

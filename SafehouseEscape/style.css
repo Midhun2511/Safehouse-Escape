@@ -1,5 +1,5 @@
 /* =========================================================
-   Safehouse Escape — Phase 16 Stylesheet
+   Safehouse Escape — Phase 17 Stylesheet
    5-Level Stealth Escape Game on a 960x600 Pixel-Art Canvas
    ========================================================= */
 
@@ -527,6 +527,42 @@ body {
   font-size: 0.9rem;
 }
 
+.menu-audio-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background-color: rgba(5, 8, 15, 0.55);
+}
+
+.menu-audio-volume-control {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+#menuAudioVolume {
+  width: 90px;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+#menuAudioVolumeValue {
+  min-width: 34px;
+  color: var(--text-primary);
+  font-family: Consolas, "Courier New", monospace;
+  text-align: right;
+}
+
 .menu-footnote {
   margin-top: 24px;
   color: var(--accent-cyan);
@@ -649,7 +685,56 @@ body {
 .footer-right {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 14px;
+}
+
+.audio-controls,
+.audio-volume-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.audio-controls {
+  padding: 3px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background-color: rgba(5, 8, 15, 0.45);
+}
+
+.audio-volume-control {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.audio-label {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+#audioVolume {
+  width: 74px;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+.audio-volume-value {
+  min-width: 32px;
+  color: var(--text-primary);
+  font-family: Consolas, "Courier New", monospace;
+  text-align: right;
+}
+
+.audio-mute-btn {
+  padding: 3px 8px;
+  font-size: 0.68rem;
+}
+
+.audio-mute-btn[aria-pressed="true"] {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: var(--accent-amber);
 }
 
 .speed-control {
@@ -728,6 +813,20 @@ kbd {
 
   .menu-level-name {
     font-size: 0.76rem;
+  }
+
+  .menu-audio-controls {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .menu-audio-volume-control {
+    gap: 5px;
+    font-size: 0.6rem;
+  }
+
+  #menuAudioVolume {
+    width: 68px;
   }
 
   .overlay-actions {
