@@ -1,5 +1,5 @@
 /* =========================================================
-   Safehouse Escape — Phase 13 Stylesheet
+   Safehouse Escape — Phase 14 Stylesheet
    5-Level Stealth Escape Game on a 960x600 Pixel-Art Canvas
    ========================================================= */
 
@@ -232,6 +232,46 @@ body {
 }
 
 .hud-value.status-alert {
+  color: var(--accent-red);
+}
+
+.mission-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background-color: var(--bg-panel-alt);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.mission-label {
+  font-size: 0.66rem;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+}
+
+.mission-message {
+  color: var(--text-primary);
+}
+
+.mission-ready .mission-label {
+  color: var(--accent-amber);
+}
+
+.mission-playing .mission-label {
+  color: var(--accent-cyan);
+}
+
+.mission-won .mission-label {
+  color: var(--accent-emerald);
+}
+
+.mission-lost .mission-label {
   color: var(--accent-red);
 }
 
@@ -471,12 +511,16 @@ kbd {
     align-items: flex-start;
   }
 
+  .mission-banner {
+    align-items: flex-start;
+  }
+
   .hud-item-wide {
     grid-column: 1 / -1;
   }
 
   #gameCanvas {
-    width: min(960px, 100%, calc((100dvh - 275px) * 1.6));
+    width: min(960px, 100%, calc((100dvh - 310px) * 1.6));
   }
 }
 

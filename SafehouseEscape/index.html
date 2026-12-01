@@ -27,7 +27,7 @@
         <button type="button" class="action-btn btn-restart" id="btnRestartLevel" title="Restart Current Level (R)">
           Restart Level
         </button>
-        <div class="build-status" id="buildStatus">Phase 13 &bull; High Security Escape</div>
+        <div class="build-status" id="buildStatus">Phase 14 &bull; HUD and Game State</div>
       </div>
     </header>
 
@@ -39,7 +39,7 @@
       </div>
       <div class="hud-item">
         <span class="hud-label">GAME STATUS</span>
-        <span class="hud-value status-safe" id="hudStatus">PLAYING</span>
+        <span class="hud-value status-caution" id="hudStatus">READY</span>
       </div>
       <div class="hud-item">
         <span class="hud-label">GUARD DETECTION</span>
@@ -66,6 +66,11 @@
         <span class="hud-value tabular" id="hudTimer">01:30</span>
       </div>
     </section>
+
+    <div class="mission-banner mission-ready" id="missionBanner" role="status" aria-live="polite">
+      <strong class="mission-label">MISSION</strong>
+      <span class="mission-message" id="hudMission">Press WASD or an arrow key to begin.</span>
+    </div>
 
     <aside class="tutorial-hint" id="tutorialHint" aria-label="Level 1 tutorial instructions">
       <strong class="tutorial-badge">TRAINING</strong>

@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 13: High Security Escape
+ * Safehouse Escape — Phase 14: HUD and Game State Tracking
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
@@ -871,14 +871,15 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 13: High Security Escape",
+  phase: "Phase 14: HUD and Game State Tracking",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
   levelBestScores: {},
   totalScore: 0,
   timeRemaining: 90,
-  playState: "PLAYING", // "PLAYING" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
+  playState: "READY", // "READY" | "PLAYING" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
+  missionMessage: "",
   detectionLevel: 0, // 0..1 guard/camera proximity awareness
   detectionStatus: "UNDETECTED",
   cameraStatus: "NO CAMERAS",
@@ -889,6 +890,16 @@ const gameState = {
 
 // Track distinct physical key codes so OS key-repeat or multi-key combos never cause bugs
 const pressedKeys = new Set();
+const MOVEMENT_KEY_CODES = new Set([
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight"
+]);
 
 const player = {
   x: 0,
@@ -920,6 +931,8 @@ let collisionQueryId = 0;
 const hudElements = {
   buildStatus: null,
   tutorialHint: null,
+  missionBanner: null,
+  mission: null,
   level: null,
   status: null,
   detection: null,
@@ -1052,6 +1065,47 @@ function findNearbyHidingObject() {
 }
 
 /**
+ * Describe the current objective, threat warning, or terminal mission result.
+ * @returns {string}
+ */
+function getMissionMessage() {
+  switch (gameState.playState) {
+    case "READY":
+      return `Ready — press WASD or an arrow key to begin ${levelData.config.name}.`;
+    case "LEVEL_COMPLETE":
+      return `Level complete. Level ${levelData.config.id + 1} is unlocked.`;
+    case "VICTORY":
+      return "Final victory! All five levels are complete.";
+    case "GAME_OVER":
+      return `Mission failed: ${gameState.missionMessage}`;
+    case "PLAYING":
+      break;
+    default:
+      return "Mission status unavailable.";
+  }
+
+  if (gameState.detectionStatus === "DANGER" || gameState.detectionStatus === "CAUTION") {
+    return "Guard alert — break line of sight or hide in cover.";
+  }
+  if (gameState.cameraStatus === "NEARBY") {
+    return "Camera nearby — avoid its vision cone or use cover.";
+  }
+  if (gameState.cameraStatus === "OCCLUDED") {
+    return "Camera sightline is blocked. Move carefully toward the safe zone.";
+  }
+  if (player.isHidden) {
+    return "Hidden in cover. Press E when ready to continue.";
+  }
+  if (player.isCrouching) {
+    return "Crouched — reduced visibility, slower movement.";
+  }
+  if (player.isSneaking) {
+    return "Sneaking — stay clear of guard vision and reach the green safe zone.";
+  }
+  return "Reach the green safe zone. Avoid guards, cameras, and moving hazards.";
+}
+
+/**
  * Sync the HTML HUD bar and level selector buttons with gameState.
  */
 function updateHUD() {
@@ -1069,19 +1123,44 @@ function updateHUD() {
 
   if (hudElements.status) {
     const labelMap = {
+      READY: "READY",
       PLAYING: "PLAYING",
-      LEVEL_COMPLETE: "LEVEL CLEAR",
-      GAME_OVER: "GAME OVER",
-      VICTORY: "VICTORY"
+      LEVEL_COMPLETE: "WON",
+      GAME_OVER: "LOST",
+      VICTORY: "WON"
     };
     const toneMap = {
+      READY: "status-caution",
       PLAYING: "status-safe",
       LEVEL_COMPLETE: "status-safe",
       GAME_OVER: "status-alert",
       VICTORY: "status-caution"
     };
-    hudElements.status.textContent = labelMap[gameState.playState] || "PLAYING";
-    setHudTone(hudElements.status, toneMap[gameState.playState] || "status-safe");
+    hudElements.status.textContent = labelMap[gameState.playState] || "UNKNOWN";
+    setHudTone(hudElements.status, toneMap[gameState.playState] || "status-alert");
+  }
+
+  if (hudElements.missionBanner && hudElements.mission) {
+    const stateClassMap = {
+      READY: "mission-ready",
+      PLAYING: "mission-playing",
+      LEVEL_COMPLETE: "mission-won",
+      GAME_OVER: "mission-lost",
+      VICTORY: "mission-won"
+    };
+    const stateClass = stateClassMap[gameState.playState];
+    hudElements.missionBanner.classList.remove(
+      "mission-ready",
+      "mission-playing",
+      "mission-won",
+      "mission-lost"
+    );
+    hudElements.missionBanner.classList.add(stateClass || "mission-lost");
+
+    const message = getMissionMessage();
+    if (hudElements.mission.textContent !== message) {
+      hudElements.mission.textContent = message;
+    }
   }
 
   if (hudElements.detection) {
@@ -3008,6 +3087,7 @@ function completeCurrentLevel() {
   if (cfg.id < LEVEL_CONFIGS.length) {
     gameState.unlockedLevel = Math.max(gameState.unlockedLevel, cfg.id + 1);
     gameState.playState = "LEVEL_COMPLETE";
+    gameState.missionMessage = "";
     saveProgress();
     updateHUD();
 
@@ -3020,6 +3100,7 @@ function completeCurrentLevel() {
     );
   } else {
     gameState.playState = "VICTORY";
+    gameState.missionMessage = "";
     saveProgress();
     updateHUD();
 
@@ -3040,6 +3121,7 @@ function completeCurrentLevel() {
 function triggerGameOver(reason) {
   if (gameState.playState !== "PLAYING") return;
   gameState.playState = "GAME_OVER";
+  gameState.missionMessage = reason;
   clearInputState();
   updateHUD();
 
@@ -3061,7 +3143,8 @@ function loadLevel(levelIndex) {
   const cfg = LEVEL_CONFIGS[clampedIdx];
 
   gameState.currentLevelIndex = clampedIdx;
-  gameState.playState = "PLAYING";
+  gameState.playState = "READY";
+  gameState.missionMessage = "";
   gameState.timeRemaining = cfg.timeLimit;
   gameState.detectionLevel = 0;
   gameState.detectionStatus = "UNDETECTED";
@@ -3257,6 +3340,16 @@ function buildLevelObstacles(rawObstacles) {
 }
 
 /**
+ * Start the current mission when the player first requests movement.
+ */
+function beginMission() {
+  if (gameState.playState !== "READY") return;
+  gameState.playState = "PLAYING";
+  gameState.missionMessage = "";
+  updateHUD();
+}
+
+/**
  * Handle keydown and keyup events while ignoring OS key auto-repeat.
  * @param {KeyboardEvent} event
  * @param {boolean} isPressed
@@ -3303,6 +3396,9 @@ function handleKeyEvent(event, isPressed) {
       return;
     }
 
+    if (MOVEMENT_KEY_CODES.has(code)) {
+      beginMission();
+    }
     pressedKeys.add(code);
   } else {
     pressedKeys.delete(code);
@@ -3475,6 +3571,8 @@ function init() {
 
   hudElements.buildStatus = document.getElementById("buildStatus");
   hudElements.tutorialHint = document.getElementById("tutorialHint");
+  hudElements.missionBanner = document.getElementById("missionBanner");
+  hudElements.mission = document.getElementById("hudMission");
   hudElements.level = document.getElementById("hudLevel");
   hudElements.status = document.getElementById("hudStatus");
   hudElements.detection = document.getElementById("hudDetection");
@@ -3506,7 +3604,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 13 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 14 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);
