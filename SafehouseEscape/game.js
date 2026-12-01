@@ -1,10 +1,11 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 2: Guarded Building Environment
- * Builds a single-screen 960x600 pixel-art 2D top-down building floor
- * with rooms, corridors, walls, obstacles, a player starting point,
- * and a green safe exit while preserving all Phase 1 HUD & loop features.
+ * Safehouse Escape — Phase 3: Player Character System
+ * Adds a playable top-down blue operative character with 4-direction
+ * WASD / Arrow movement, directional facing, procedural sprite-sheet
+ * idle/walk animations, and building/obstacle collision boundaries
+ * while preserving all Phase 1 & Phase 2 functionality.
  */
 
 const CANVAS_WIDTH = 960;
@@ -13,6 +14,18 @@ const GRID_SIZE = 40;
 const GRID_COLS = CANVAS_WIDTH / GRID_SIZE; // 24
 const GRID_ROWS = CANVAS_HEIGHT / GRID_SIZE; // 15
 const PX = 2; // 2x2 screen pixels per art pixel (20x20 virtual pixels per 40x40 tile)
+
+const PLAYER_SPRITE_SIZE = 32; // 16x16 virtual pixels * PX
+const PLAYER_HITBOX_SIZE = 22;
+const PLAYER_WALK_SPEED = 175;
+const PLAYER_SNEAK_SPEED = 95;
+
+const DIRECTION_ROWS = Object.freeze({
+  down: 0,
+  up: 1,
+  left: 2,
+  right: 3
+});
 
 const TILE_TYPES = Object.freeze({
   WALL: "#",
@@ -79,6 +92,15 @@ const PALETTE = Object.freeze({
   leafDark: "#14532d",
   leafMid: "#16a34a",
   leafLight: "#4ade80",
+
+  playerOutline: "#071124",
+  playerBlueDark: "#1e3a8a",
+  playerBlueMid: "#2563eb",
+  playerBlueLight: "#60a5fa",
+  playerTrim: "#3b82f6",
+  playerVisor: "#bae6fd",
+  playerGlint: "#ffffff",
+  playerBoot: "#0f172a",
 
   cyan: "#38bdf8",
   cyanDark: "#0e7490",
@@ -212,7 +234,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 2: Building Environment",
+  phase: "Phase 3: Player Character System",
   status: "UNDETECTED",
   objective: "Reach Extraction",
   intelCollected: 0,
@@ -222,9 +244,30 @@ const gameState = {
   pulseTime: 0
 };
 
+const inputState = {
+  up: false,
+  down: false,
+  left: false,
+  right: false,
+  sneak: false
+};
+
+const player = {
+  x: PLAYER_START.x + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
+  y: PLAYER_START.y + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
+  width: PLAYER_HITBOX_SIZE,
+  height: PLAYER_HITBOX_SIZE,
+  facing: "down",
+  isMoving: false,
+  isSneaking: false,
+  animTimer: 0,
+  animFrame: 0
+};
+
 let canvas = null;
 let ctx = null;
 let staticLayerCanvas = null;
+let playerSpriteSheet = null;
 
 const hudElements = {
   buildStatus: null,
@@ -254,6 +297,23 @@ function px(context, ox, oy, gx, gy, gw, gh, color) {
     Math.floor(gw * PX),
     Math.floor(gh * PX)
   );
+}
+
+/**
+ * Draw a pixel rectangle onto a 16x16 sprite frame, optionally mirrored horizontally.
+ * @param {CanvasRenderingContext2D} context
+ * @param {number} ox
+ * @param {number} oy
+ * @param {number} gx
+ * @param {number} gy
+ * @param {number} gw
+ * @param {number} gh
+ * @param {string} color
+ * @param {boolean} mirrorX
+ */
+function spx(context, ox, oy, gx, gy, gw, gh, color, mirrorX = false) {
+  const drawX = mirrorX ? 16 - gx - gw : gx;
+  px(context, ox, oy, drawX, gy, gw, gh, color);
 }
 
 /**
@@ -471,17 +531,13 @@ function drawObstacle(context, obs) {
     case "crate": {
       px(context, ox, oy, 2, 2, 16, 16, PALETTE.outline);
       px(context, ox, oy, 3, 3, 14, 14, PALETTE.woodMid);
-      // Top bevel & bottom edge
       px(context, ox, oy, 3, 3, 14, 2, PALETTE.woodLight);
       px(context, ox, oy, 3, 15, 14, 2, PALETTE.woodDark);
-      // Inner recessed panel
       px(context, ox, oy, 5, 5, 10, 10, PALETTE.woodDark);
       px(context, ox, oy, 6, 6, 8, 8, PALETTE.woodGrain);
-      // Diagonal pixel cross-brace
       for (let i = 0; i < 8; i++) {
         px(context, ox, oy, 6 + i, 6 + i, 2, 2, PALETTE.woodLight);
       }
-      // Corner nails
       px(context, ox, oy, 4, 4, 1, 1, PALETTE.metalLight);
       px(context, ox, oy, 15, 4, 1, 1, PALETTE.metalLight);
       px(context, ox, oy, 4, 15, 1, 1, PALETTE.metalLight);
@@ -490,14 +546,12 @@ function drawObstacle(context, obs) {
     }
 
     case "box": {
-      // Larger lower cardboard box
       px(context, ox, oy, 2, 4, 15, 14, PALETTE.outline);
       px(context, ox, oy, 3, 5, 13, 12, PALETTE.boxMid);
       px(context, ox, oy, 3, 5, 13, 2, PALETTE.boxLight);
       px(context, ox, oy, 3, 15, 13, 2, PALETTE.boxDark);
       px(context, ox, oy, 8, 5, 3, 12, PALETTE.boxTape);
 
-      // Stacked smaller box on top-left corner
       px(context, ox, oy, 4, 1, 10, 9, PALETTE.outline);
       px(context, ox, oy, 5, 2, 8, 7, PALETTE.boxLight);
       px(context, ox, oy, 5, 7, 8, 2, PALETTE.boxDark);
@@ -511,21 +565,17 @@ function drawObstacle(context, obs) {
       px(context, ox, oy, margin + 1, 4, wPx - margin * 2 - 2, hPx - 8, PALETTE.woodMid);
       px(context, ox, oy, margin + 1, 4, wPx - margin * 2 - 2, 2, PALETTE.woodLight);
       px(context, ox, oy, margin + 1, hPx - 6, wPx - margin * 2 - 2, 2, PALETTE.woodDark);
-      // Tabletop wood grain
       px(context, ox, oy, margin + 3, 8, wPx - margin * 2 - 6, 1, PALETTE.woodGrain);
       px(context, ox, oy, margin + 5, 12, wPx - margin * 2 - 10, 1, PALETTE.woodGrain);
 
-      // Tactical blueprint / mug details on multi-tile tables
       if (obs.cols >= 2) {
         px(context, ox, oy, 10, 6, 10, 7, PALETTE.outline);
         px(context, ox, oy, 11, 7, 8, 5, "#cbd5e1");
         px(context, ox, oy, 12, 8, 5, 1, PALETTE.cyanDark);
         px(context, ox, oy, 12, 10, 6, 1, PALETTE.cyanDark);
-        // Coffee mug
         px(context, ox, oy, 26, 8, 4, 4, PALETTE.outline);
         px(context, ox, oy, 27, 9, 2, 2, "#e2e8f0");
       } else {
-        // Small coffee cup / notepad on 1x1 table
         px(context, ox, oy, 7, 7, 5, 5, PALETTE.outline);
         px(context, ox, oy, 8, 8, 3, 3, "#e2e8f0");
       }
@@ -537,26 +587,20 @@ function drawObstacle(context, obs) {
       px(context, ox, oy, 3, 4, 14, 12, PALETTE.metalMid);
       px(context, ox, oy, 3, 4, 14, 2, PALETTE.metalLight);
       px(context, ox, oy, 3, 14, 14, 2, PALETTE.metalDark);
-      // Monitor & keyboard pixel art
       px(context, ox, oy, 5, 5, 8, 5, PALETTE.outline);
       px(context, ox, oy, 6, 6, 6, 3, PALETTE.cyan);
       px(context, ox, oy, 6, 11, 6, 2, PALETTE.outline);
       px(context, ox, oy, 7, 11, 4, 1, "#cbd5e1");
-      // Paper folder
       px(context, ox, oy, 14, 7, 2, 5, PALETTE.amber);
       break;
     }
 
     case "sofa": {
       px(context, ox, oy, 2, 3, wPx - 4, hPx - 5, PALETTE.outline);
-      // Backrest
       px(context, ox, oy, 3, 4, wPx - 6, 4, PALETTE.fabricDark);
-      // Seat cushions
       px(context, ox, oy, 5, 8, wPx - 10, 8, PALETTE.fabricMid);
       px(context, ox, oy, 5, 8, wPx - 10, 2, PALETTE.fabricLight);
-      // Cushion divider
       px(context, ox, oy, Math.floor(wPx / 2), 8, 1, 8, PALETTE.fabricDark);
-      // Armrests
       px(context, ox, oy, 3, 6, 2, 10, PALETTE.fabricLight);
       px(context, ox, oy, wPx - 5, 6, 2, 10, PALETTE.fabricLight);
       break;
@@ -575,7 +619,6 @@ function drawObstacle(context, obs) {
       px(context, ox, oy, 3, 3, wPx - 6, 13, PALETTE.metalMid);
       px(context, ox, oy, 3, 3, wPx - 6, 2, PALETTE.metalLight);
       px(context, ox, oy, 3, 14, wPx - 6, 2, PALETTE.metalDark);
-      // Drawer slits & status LEDs
       for (let x = 5; x < wPx - 6; x += 10) {
         px(context, ox, oy, x, 6, 6, 2, PALETTE.metalDark);
         px(context, ox, oy, x + 2, 9, 2, 1, PALETTE.metalLight);
@@ -587,11 +630,9 @@ function drawObstacle(context, obs) {
     case "shelf": {
       px(context, ox, oy, 2, 2, wPx - 4, 15, PALETTE.outline);
       px(context, ox, oy, 3, 3, wPx - 6, 13, PALETTE.metalDark);
-      // Horizontal steel bars
       px(context, ox, oy, 3, 3, wPx - 6, 2, PALETTE.metalLight);
       px(context, ox, oy, 3, 9, wPx - 6, 1, PALETTE.metalMid);
       px(context, ox, oy, 3, 14, wPx - 6, 2, PALETTE.metalLight);
-      // Stored crates/bins on shelf
       px(context, ox, oy, 5, 5, 7, 4, PALETTE.boxMid);
       px(context, ox, oy, 14, 5, 8, 4, PALETTE.woodMid);
       px(context, ox, oy, 24, 5, 9, 4, PALETTE.boxLight);
@@ -601,10 +642,8 @@ function drawObstacle(context, obs) {
     }
 
     case "plant": {
-      // Terracotta pot
       px(context, ox, oy, 5, 6, 10, 10, PALETTE.outline);
       px(context, ox, oy, 6, 7, 8, 8, "#7c2d12");
-      // Stepped pixel foliage
       px(context, ox, oy, 4, 4, 12, 8, PALETTE.leafDark);
       px(context, ox, oy, 5, 3, 10, 7, PALETTE.leafMid);
       px(context, ox, oy, 7, 5, 6, 4, PALETTE.leafLight);
@@ -647,7 +686,6 @@ function buildStaticLayer() {
   const sctx = staticLayerCanvas.getContext("2d");
   sctx.imageSmoothingEnabled = false;
 
-  // 1. Draw all floor tiles first
   for (let row = 0; row < GRID_ROWS; row++) {
     for (let col = 0; col < GRID_COLS; col++) {
       const tile = getTile(col, row);
@@ -657,7 +695,6 @@ function buildStaticLayer() {
     }
   }
 
-  // 2. Draw all wall tiles with 2.5D bevels and floor shadows
   for (let row = 0; row < GRID_ROWS; row++) {
     for (let col = 0; col < GRID_COLS; col++) {
       if (getTile(col, row) === TILE_TYPES.WALL) {
@@ -666,20 +703,133 @@ function buildStaticLayer() {
     }
   }
 
-  // 3. Draw green extraction bulkhead on north wall
   drawExitBulkhead(sctx);
-
-  // 4. Draw subtle floor stencils
   drawRoomLabels(sctx);
 
-  // 5. Draw all static obstacles (tables, crates, boxes, furniture)
   for (const obs of levelData.obstacles) {
     drawObstacle(sctx, obs);
   }
 }
 
 /**
- * Draw the designated player starting point pad and pixel-art operative marker.
+ * Render one frame of the blue top-down player sprite into the sprite sheet.
+ * Columns: 0 = idleA, 1 = idleB (breathing), 2 = walkA, 3 = walkB.
+ * @param {CanvasRenderingContext2D} sctx
+ * @param {number} ox
+ * @param {number} oy
+ * @param {"down"|"up"|"left"|"right"} dir
+ * @param {number} frameCol
+ */
+function drawPlayerSpriteFrame(sctx, ox, oy, dir, frameCol) {
+  const bob = frameCol === 1 ? 1 : 0; // Subtle idle breathing drop
+  const strideA = frameCol === 2;
+  const strideB = frameCol === 3;
+
+  if (dir === "down" || dir === "up") {
+    const facingDown = dir === "down";
+
+    // Boots (alternating stride in walk frames)
+    const leftBootY = strideA ? 13 : strideB ? 11 : 12;
+    const rightBootY = strideB ? 13 : strideA ? 11 : 12;
+    spx(sctx, ox, oy, 5, leftBootY, 2, 2, PALETTE.playerBoot);
+    spx(sctx, ox, oy, 9, rightBootY, 2, 2, PALETTE.playerBoot);
+
+    // Arms (swing opposite to boots)
+    const leftArmY = (strideB ? 9 : strideA ? 7 : 8) + bob;
+    const rightArmY = (strideA ? 9 : strideB ? 7 : 8) + bob;
+    spx(sctx, ox, oy, 2, leftArmY, 2, 4, PALETTE.playerOutline);
+    spx(sctx, ox, oy, 3, leftArmY + 1, 1, 2, PALETTE.playerBlueMid);
+    spx(sctx, ox, oy, 12, rightArmY, 2, 4, PALETTE.playerOutline);
+    spx(sctx, ox, oy, 12, rightArmY + 1, 1, 2, PALETTE.playerBlueMid);
+
+    // Tactical torso & shoulders
+    spx(sctx, ox, oy, 3, 7 + bob, 10, 6, PALETTE.playerOutline);
+    spx(sctx, ox, oy, 4, 8 + bob, 8, 4, PALETTE.playerBlueMid);
+    spx(sctx, ox, oy, 4, 8 + bob, 2, 2, PALETTE.playerTrim);
+    spx(sctx, ox, oy, 10, 8 + bob, 2, 2, PALETTE.playerTrim);
+
+    if (facingDown) {
+      // Chest rig & belt buckle
+      spx(sctx, ox, oy, 6, 9 + bob, 4, 3, PALETTE.playerBlueDark);
+      spx(sctx, ox, oy, 7, 10 + bob, 2, 1, PALETTE.playerBlueLight);
+    } else {
+      // Rear tactical pack with cyan status LED
+      spx(sctx, ox, oy, 5, 8 + bob, 6, 4, PALETTE.playerBlueDark);
+      spx(sctx, ox, oy, 6, 9 + bob, 4, 2, PALETTE.playerTrim);
+      spx(sctx, ox, oy, 9, 9 + bob, 1, 1, PALETTE.cyan);
+    }
+
+    // Helmet / Head
+    spx(sctx, ox, oy, 4, 1 + bob, 8, 7, PALETTE.playerOutline);
+    spx(sctx, ox, oy, 5, 2 + bob, 6, 5, PALETTE.playerBlueMid);
+    spx(sctx, ox, oy, 6, 2 + bob, 4, 2, PALETTE.playerBlueLight);
+
+    if (facingDown) {
+      // Front-facing tactical visor
+      spx(sctx, ox, oy, 5, 5 + bob, 6, 2, PALETTE.playerVisor);
+      spx(sctx, ox, oy, 6, 5 + bob, 2, 1, PALETTE.playerGlint);
+    } else {
+      // Dark rear helmet rim
+      spx(sctx, ox, oy, 5, 6 + bob, 6, 1, PALETTE.playerBlueDark);
+    }
+    return;
+  }
+
+  // Side profile ("left" base, mirrored horizontally for "right")
+  const mirror = dir === "right";
+  const frontBootX = strideA ? 4 : strideB ? 7 : 5;
+  const backBootX = strideB ? 5 : strideA ? 8 : 8;
+  spx(sctx, ox, oy, backBootX, 12, 3, 2, PALETTE.playerBoot, mirror);
+  spx(sctx, ox, oy, frontBootX, 12, 3, 2, PALETTE.playerBoot, mirror);
+
+  // Torso & rear pack
+  spx(sctx, ox, oy, 4, 7 + bob, 8, 6, PALETTE.playerOutline, mirror);
+  spx(sctx, ox, oy, 5, 8 + bob, 6, 4, PALETTE.playerBlueMid, mirror);
+  spx(sctx, ox, oy, 9, 8 + bob, 3, 4, PALETTE.playerBlueDark, mirror);
+  spx(sctx, ox, oy, 11, 9 + bob, 1, 1, PALETTE.cyan, mirror);
+
+  // Side arm swing
+  const armX = strideA ? 5 : strideB ? 7 : 6;
+  spx(sctx, ox, oy, armX, 8 + bob, 3, 4, PALETTE.playerOutline, mirror);
+  spx(sctx, ox, oy, armX + 1, 9 + bob, 1, 2, PALETTE.playerBlueLight, mirror);
+
+  // Side-profile helmet & directional visor
+  spx(sctx, ox, oy, 4, 1 + bob, 8, 7, PALETTE.playerOutline, mirror);
+  spx(sctx, ox, oy, 5, 2 + bob, 6, 5, PALETTE.playerBlueMid, mirror);
+  spx(sctx, ox, oy, 6, 2 + bob, 4, 2, PALETTE.playerBlueLight, mirror);
+  spx(sctx, ox, oy, 4, 4 + bob, 3, 2, PALETTE.playerVisor, mirror);
+  spx(sctx, ox, oy, 4, 4 + bob, 1, 1, PALETTE.playerGlint, mirror);
+}
+
+/**
+ * Build the 4x4 procedural pixel-art sprite sheet (4 directions x 4 animation frames).
+ */
+function buildPlayerSpriteSheet() {
+  const dirs = ["down", "up", "left", "right"];
+  const cols = 4;
+
+  playerSpriteSheet = document.createElement("canvas");
+  playerSpriteSheet.width = PLAYER_SPRITE_SIZE * cols;
+  playerSpriteSheet.height = PLAYER_SPRITE_SIZE * dirs.length;
+
+  const sctx = playerSpriteSheet.getContext("2d");
+  sctx.imageSmoothingEnabled = false;
+
+  for (let row = 0; row < dirs.length; row++) {
+    for (let col = 0; col < cols; col++) {
+      drawPlayerSpriteFrame(
+        sctx,
+        col * PLAYER_SPRITE_SIZE,
+        row * PLAYER_SPRITE_SIZE,
+        dirs[row],
+        col
+      );
+    }
+  }
+}
+
+/**
+ * Draw the designated player starting point pad.
  * @param {CanvasRenderingContext2D} context
  * @param {number} pulseTime
  */
@@ -688,7 +838,6 @@ function drawPlayerStart(context, pulseTime) {
   const oy = PLAYER_START.y;
   const pulse = 0.55 + 0.45 * Math.sin(pulseTime * 3.5);
 
-  // Tactical cyan insertion pad border (pixel corners)
   const padColor = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
   px(context, ox, oy, 1, 1, 18, 18, "rgba(14, 116, 144, 0.25)");
   px(context, ox, oy, 1, 1, 5, 1, padColor);
@@ -700,13 +849,6 @@ function drawPlayerStart(context, pulseTime) {
   px(context, ox, oy, 14, 18, 5, 1, padColor);
   px(context, ox, oy, 18, 14, 1, 5, padColor);
 
-  // Pixel-art top-down Operative marker centered on starting pad
-  px(context, ox, oy, 6, 6, 8, 9, PALETTE.outline);
-  px(context, ox, oy, 7, 8, 6, 6, "#1e3a5f"); // Tactical vest
-  px(context, ox, oy, 7, 5, 6, 4, "#0f172a"); // Hood/helmet
-  px(context, ox, oy, 8, 6, 4, 2, PALETTE.cyan); // Night-vision visor pixels
-
-  // Crisp "START" tag just beneath the pad
   context.fillStyle = "rgba(10, 15, 24, 0.85)";
   context.fillRect(ox + 1, oy + GRID_SIZE + 2, GRID_SIZE - 2, 13);
   context.strokeStyle = "rgba(56, 189, 248, 0.65)";
@@ -732,11 +874,9 @@ function drawSafeExit(context, pulseTime) {
   const hPx = SAFE_EXIT.rows * 20;
   const pulse = 0.55 + 0.45 * Math.sin(pulseTime * 4);
 
-  // Glowing green floor tint
   context.fillStyle = `rgba(16, 185, 129, ${(0.14 + 0.1 * pulse).toFixed(2)})`;
   context.fillRect(ox + 2, oy + 2, SAFE_EXIT.width - 4, SAFE_EXIT.height - 4);
 
-  // Pixel-art green hazard dashed perimeter
   const borderColor = `rgba(52, 211, 153, ${(0.65 + 0.35 * pulse).toFixed(2)})`;
   for (let i = 1; i < wPx - 2; i += 4) {
     px(context, ox, oy, i, 1, 2, 1, borderColor);
@@ -747,7 +887,6 @@ function drawSafeExit(context, pulseTime) {
     px(context, ox, oy, wPx - 2, j, 1, 2, borderColor);
   }
 
-  // Animated upward pixel chevrons pointing toward extraction bulkhead
   const activeStep = Math.floor(pulseTime * 4) % 3;
   for (let c = 0; c < 3; c++) {
     const cy = 22 - c * 6;
@@ -760,7 +899,6 @@ function drawSafeExit(context, pulseTime) {
     px(context, ox, oy, 23, cy + 4, 2, 2, chevColor);
   }
 
-  // Crisp "SAFE EXIT" pixel badge
   context.fillStyle = "rgba(6, 78, 59, 0.92)";
   context.fillRect(ox + 6, oy + SAFE_EXIT.height - 20, SAFE_EXIT.width - 12, 14);
   context.strokeStyle = PALETTE.emeraldBright;
@@ -775,17 +913,207 @@ function drawSafeExit(context, pulseTime) {
 }
 
 /**
- * Update frame-by-frame timing and animation state.
+ * Draw the current animated frame of the blue player sprite from the sprite sheet.
+ * @param {CanvasRenderingContext2D} context
+ */
+function drawPlayer(context) {
+  if (!playerSpriteSheet) {
+    return;
+  }
+
+  const row = DIRECTION_ROWS[player.facing] ?? 0;
+  const col = player.animFrame;
+  const sx = col * PLAYER_SPRITE_SIZE;
+  const sy = row * PLAYER_SPRITE_SIZE;
+
+  const dx = Math.round(player.x - (PLAYER_SPRITE_SIZE - player.width) / 2);
+  const dy = Math.round(player.y - (PLAYER_SPRITE_SIZE - player.height) / 2 - 2);
+
+  // Ground shadow directly beneath the operative's boots
+  context.fillStyle = "rgba(5, 8, 14, 0.45)";
+  context.fillRect(dx + 6, dy + PLAYER_SPRITE_SIZE - 5, PLAYER_SPRITE_SIZE - 12, 4);
+
+  context.drawImage(
+    playerSpriteSheet,
+    sx,
+    sy,
+    PLAYER_SPRITE_SIZE,
+    PLAYER_SPRITE_SIZE,
+    dx,
+    dy,
+    PLAYER_SPRITE_SIZE,
+    PLAYER_SPRITE_SIZE
+  );
+}
+
+/**
+ * Check axis-aligned overlap between two rectangles.
+ * @param {{x:number, y:number, width:number, height:number}} a
+ * @param {{x:number, y:number, width:number, height:number}} b
+ * @returns {boolean}
+ */
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+/**
+ * Return true if the candidate hitbox stays inside canvas bounds and avoids walls/obstacles.
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+function canOccupyPosition(x, y) {
+  if (
+    x < 0 ||
+    y < 0 ||
+    x + player.width > CANVAS_WIDTH ||
+    y + player.height > CANVAS_HEIGHT
+  ) {
+    return false;
+  }
+
+  const leftCol = Math.floor(x / GRID_SIZE);
+  const rightCol = Math.floor((x + player.width - 0.001) / GRID_SIZE);
+  const topRow = Math.floor(y / GRID_SIZE);
+  const bottomRow = Math.floor((y + player.height - 0.001) / GRID_SIZE);
+
+  for (let row = topRow; row <= bottomRow; row++) {
+    for (let col = leftCol; col <= rightCol; col++) {
+      if (getTile(col, row) === TILE_TYPES.WALL) {
+        return false;
+      }
+    }
+  }
+
+  const candidate = { x, y, width: player.width, height: player.height };
+  for (const obs of levelData.obstacles) {
+    if (obs.solid && rectsOverlap(candidate, obs.hitbox)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Update player position, facing direction, collision clamping, and sprite animation.
+ * @param {number} deltaSeconds
+ */
+function updatePlayer(deltaSeconds) {
+  const moveX = (inputState.right ? 1 : 0) - (inputState.left ? 1 : 0);
+  const moveY = (inputState.down ? 1 : 0) - (inputState.up ? 1 : 0);
+
+  player.isSneaking = inputState.sneak;
+  player.isMoving = moveX !== 0 || moveY !== 0;
+
+  if (player.isMoving) {
+    // Update facing direction to match movement vector
+    if (Math.abs(moveX) >= Math.abs(moveY) && moveX !== 0) {
+      player.facing = moveX > 0 ? "right" : "left";
+    } else if (moveY !== 0) {
+      player.facing = moveY > 0 ? "down" : "up";
+    }
+
+    const length = Math.hypot(moveX, moveY);
+    const speed = player.isSneaking ? PLAYER_SNEAK_SPEED : PLAYER_WALK_SPEED;
+    const stepX = (moveX / length) * speed * deltaSeconds;
+    const stepY = (moveY / length) * speed * deltaSeconds;
+
+    // Separate-axis collision resolution for smooth sliding along walls and furniture
+    if (stepX !== 0 && canOccupyPosition(player.x + stepX, player.y)) {
+      player.x += stepX;
+    }
+    if (stepY !== 0 && canOccupyPosition(player.x, player.y + stepY)) {
+      player.y += stepY;
+    }
+
+    // 4-step walk cycle: [walkA (2), idleA (0), walkB (3), idleA (0)]
+    const walkSequence = [2, 0, 3, 0];
+    const stepDuration = player.isSneaking ? 0.17 : 0.11;
+    player.animTimer += deltaSeconds;
+    const stepIndex = Math.floor(player.animTimer / stepDuration) % walkSequence.length;
+    player.animFrame = walkSequence[stepIndex];
+  } else {
+    // 2-frame idle breathing animation
+    player.animTimer += deltaSeconds;
+    player.animFrame = Math.floor(player.animTimer / 0.45) % 2;
+  }
+}
+
+/**
+ * Map keyboard events to WASD, Arrow keys, and Shift sneak state.
+ * @param {KeyboardEvent} event
+ * @param {boolean} isPressed
+ */
+function handleKeyEvent(event, isPressed) {
+  switch (event.code) {
+    case "KeyW":
+    case "ArrowUp":
+      if (event.code === "ArrowUp") event.preventDefault();
+      inputState.up = isPressed;
+      break;
+    case "KeyS":
+    case "ArrowDown":
+      if (event.code === "ArrowDown") event.preventDefault();
+      inputState.down = isPressed;
+      break;
+    case "KeyA":
+    case "ArrowLeft":
+      if (event.code === "ArrowLeft") event.preventDefault();
+      inputState.left = isPressed;
+      break;
+    case "KeyD":
+    case "ArrowRight":
+      if (event.code === "ArrowRight") event.preventDefault();
+      inputState.right = isPressed;
+      break;
+    case "ShiftLeft":
+    case "ShiftRight":
+      inputState.sneak = isPressed;
+      break;
+    default:
+      break;
+  }
+}
+
+/**
+ * Reset movement inputs when window loses focus so keys never get stuck.
+ */
+function clearInputState() {
+  inputState.up = false;
+  inputState.down = false;
+  inputState.left = false;
+  inputState.right = false;
+  inputState.sneak = false;
+}
+
+/**
+ * Attach keyboard and focus listeners for player controls.
+ */
+function bindInputListeners() {
+  window.addEventListener("keydown", (event) => handleKeyEvent(event, true));
+  window.addEventListener("keyup", (event) => handleKeyEvent(event, false));
+  window.addEventListener("blur", clearInputState);
+}
+
+/**
+ * Update frame-by-frame timing, player movement, and animation state.
  * @param {number} deltaSeconds
  */
 function update(deltaSeconds) {
   gameState.elapsedSeconds += deltaSeconds;
   gameState.pulseTime += deltaSeconds;
+  updatePlayer(deltaSeconds);
   updateHUD();
 }
 
 /**
- * Render the complete single-screen 960x600 guarded building environment.
+ * Render the complete single-screen 960x600 guarded building environment and player.
  * @param {CanvasRenderingContext2D} context
  */
 function render(context) {
@@ -798,6 +1126,7 @@ function render(context) {
 
   drawPlayerStart(context, gameState.pulseTime);
   drawSafeExit(context, gameState.pulseTime);
+  drawPlayer(context);
 }
 
 /**
@@ -820,21 +1149,34 @@ function gameLoop(timestamp) {
 }
 
 /**
- * Populate pixel coordinates for all obstacles so future phases can reuse them.
+ * Populate pixel coordinates and collision hitboxes for all building obstacles.
  */
 function buildLevelData() {
-  levelData.obstacles = LEVEL_OBSTACLES.map((obs) => ({
-    ...obs,
-    x: obs.col * GRID_SIZE,
-    y: obs.row * GRID_SIZE,
-    width: obs.cols * GRID_SIZE,
-    height: obs.rows * GRID_SIZE,
-    solid: true
-  }));
+  levelData.obstacles = LEVEL_OBSTACLES.map((obs) => {
+    const x = obs.col * GRID_SIZE;
+    const y = obs.row * GRID_SIZE;
+    const width = obs.cols * GRID_SIZE;
+    const height = obs.rows * GRID_SIZE;
+
+    return {
+      ...obs,
+      x,
+      y,
+      width,
+      height,
+      hitbox: {
+        x: x + 4,
+        y: y + 4,
+        width: width - 8,
+        height: height - 6
+      },
+      solid: true
+    };
+  });
 }
 
 /**
- * Entry point: locate DOM nodes, build the Phase 2 level cache, and start the loop.
+ * Entry point: locate DOM nodes, build level & sprite assets, bind input, and start loop.
  */
 function init() {
   canvas = document.getElementById("gameCanvas");
@@ -862,15 +1204,17 @@ function init() {
   hudElements.resolutionInfo = document.getElementById("resolutionInfo");
 
   if (hudElements.buildStatus) {
-    hudElements.buildStatus.textContent = "Phase 2 \u2022 Building Environment";
+    hudElements.buildStatus.textContent = "Phase 3 \u2022 Player System";
   }
 
   buildLevelData();
   buildStaticLayer();
+  buildPlayerSpriteSheet();
+  bindInputListeners();
   updateHUD();
 
   console.info(
-    `Safehouse Escape Phase 2 initialized (${CANVAS_WIDTH}x${CANVAS_HEIGHT}, ${levelData.obstacles.length} obstacles).`
+    `Safehouse Escape Phase 3 initialized (${CANVAS_WIDTH}x${CANVAS_HEIGHT}, player at ${PLAYER_START.col},${PLAYER_START.row}).`
   );
 
   window.requestAnimationFrame(gameLoop);
