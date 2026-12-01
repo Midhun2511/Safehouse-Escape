@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 12: Safehouse Training
+ * Safehouse Escape — Phase 13: High Security Escape
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
@@ -264,9 +264,9 @@ const LEVEL_CONFIGS = [
   },
   {
     id: 2,
-    name: "Guarded Corridor",
+    name: "High Security Escape",
     subtitle: "3 Guards • 2 Cameras • 2 Moving Hazards",
-    timeLimit: 80,
+    timeLimit: 100,
     map: [
       "########################",
       "#____#....#~~~~~~#=====#",
@@ -275,7 +275,7 @@ const LEVEL_CONFIGS = [
       "###..####..##..###..####",
       "#......................#",
       "#..####..####..####..###",
-      "#......................#",
+      "#...............#......#",
       "###..####..####..####..#",
       "#......................#",
       "###..####..##..###..####",
@@ -311,6 +311,8 @@ const LEVEL_CONFIGS = [
       { id: "l2_c_box1", type: "box", col: 6, row: 5, cols: 1, rows: 1, label: "Cover Box" },
       { id: "l2_c_crate1", type: "crate", col: 15, row: 7, cols: 1, rows: 1, label: "Cover Crate" },
       { id: "l2_c_box2", type: "box", col: 11, row: 9, cols: 1, rows: 1, label: "Cover Box" },
+      { id: "l2_west_cover", type: "crate", col: 2, row: 8, cols: 1, rows: 1, label: "West Cover Crate" },
+      { id: "l2_east_checkpoint", type: "cabinet", col: 18, row: 9, cols: 1, rows: 1, label: "Checkpoint Cabinet" },
       { id: "l2_exit_box", type: "box", col: 18, row: 1, cols: 1, rows: 1, label: "Boxes" }
     ],
     playerStart: { col: 2, row: 12 },
@@ -392,9 +394,9 @@ const LEVEL_CONFIGS = [
   },
   {
     id: 3,
-    name: "Security Control Room",
-    subtitle: "3 Guards • 2 Cameras",
-    timeLimit: 90,
+    name: "Security Control Center",
+    subtitle: "3 Guards • 3 Cameras • Multiple Rooms",
+    timeLimit: 110,
     map: [
       "########################",
       "#____#~~~~#~~~~~~#=====#",
@@ -493,6 +495,16 @@ const LEVEL_CONFIGS = [
         sweepSpeed: 1.2,
         range: 170,
         fov: 0.46
+      },
+      {
+        id: "cam3_west",
+        col: 1.5,
+        row: 5.2,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.7,
+        sweepSpeed: 1.15,
+        range: 160,
+        fov: 0.46
       }
     ],
     hazards: []
@@ -500,8 +512,8 @@ const LEVEL_CONFIGS = [
   {
     id: 4,
     name: "Dangerous Warehouse",
-    subtitle: "4 Guards • 2 Moving Hazards",
-    timeLimit: 95,
+    subtitle: "4 Guards • 3 Cameras • 3 Hazards",
+    timeLimit: 120,
     map: [
       "########################",
       "#________________#=====#",
@@ -531,7 +543,7 @@ const LEVEL_CONFIGS = [
       { id: "l4_bay_shelf", type: "shelf", col: 1, row: 1, cols: 2, rows: 1, label: "Shelf" },
       { id: "l4_bay_table", type: "table", col: 9, row: 1, cols: 2, rows: 1, label: "Work Table" },
       { id: "l4_bay_box1", type: "box", col: 15, row: 1, cols: 1, rows: 1, label: "Boxes" },
-      { id: "l4_bay_crate1", type: "crate", col: 6, row: 4, cols: 1, rows: 1, label: "Crate" },
+      { id: "l4_bay_crate1", type: "crate", col: 6, row: 3, cols: 1, rows: 1, label: "Crate" },
       { id: "l4_bay_box2", type: "box", col: 12, row: 5, cols: 1, rows: 1, label: "Boxes" },
 
       { id: "l4_s_crate1", type: "crate", col: 6, row: 9, cols: 1, rows: 1, label: "Crate" },
@@ -592,15 +604,46 @@ const LEVEL_CONFIGS = [
         ]
       }
     ],
-    cameras: [],
+    cameras: [
+      {
+        id: "cam4_north",
+        col: 10.5,
+        row: 5.5,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.8,
+        sweepSpeed: 1.2,
+        range: 170,
+        fov: 0.48
+      },
+      {
+        id: "cam4_center",
+        col: 10.5,
+        row: 8.5,
+        baseAngle: -Math.PI / 2,
+        sweepAngle: 0.7,
+        sweepSpeed: 1.25,
+        range: 160,
+        fov: 0.48
+      },
+      {
+        id: "cam4_east",
+        col: 20.5,
+        row: 7.5,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.75,
+        sweepSpeed: 1.15,
+        range: 165,
+        fov: 0.46
+      }
+    ],
     hazards: [
       {
         id: "haz4_east",
         speed: 122,
         radius: 12,
         waypoints: [
-          { col: 19, row: 6 },
-          { col: 19, row: 13 }
+          { col: 18, row: 6 },
+          { col: 18, row: 13 }
         ]
       },
       {
@@ -611,14 +654,23 @@ const LEVEL_CONFIGS = [
           { col: 1, row: 4 },
           { col: 16, row: 4 }
         ]
+      },
+      {
+        id: "haz4_west",
+        speed: 112,
+        radius: 12,
+        waypoints: [
+          { col: 3, row: 6 },
+          { col: 3, row: 13 }
+        ]
       }
     ]
   },
   {
     id: 5,
-    name: "Final Escape",
-    subtitle: "5 Guards • 3 Cameras • 3 Hazards",
-    timeLimit: 110,
+    name: "Final Escape Mission",
+    subtitle: "5 Guards • 4 Cameras • 4 Hazards",
+    timeLimit: 150,
     map: [
       "########################",
       "#~~~~~#....#~~~~~#=====#",
@@ -671,8 +723,8 @@ const LEVEL_CONFIGS = [
         visionRange: 115,
         waitTime: 0.25,
         waypoints: [
-          { col: 7, row: 12 },
-          { col: 21, row: 12 }
+          { col: 17, row: 13 },
+          { col: 21, row: 13 }
         ]
       },
       {
@@ -750,6 +802,16 @@ const LEVEL_CONFIGS = [
         sweepSpeed: 1.2,
         range: 165,
         fov: 0.46
+      },
+      {
+        id: "cam5_north",
+        col: 9.5,
+        row: 3.5,
+        baseAngle: Math.PI / 2,
+        sweepAngle: 0.72,
+        sweepSpeed: 1.15,
+        range: 160,
+        fov: 0.48
       }
     ],
     hazards: [
@@ -779,6 +841,15 @@ const LEVEL_CONFIGS = [
           { col: 18, row: 6 },
           { col: 22, row: 6 }
         ]
+      },
+      {
+        id: "haz5_center",
+        speed: 110,
+        radius: 12,
+        waypoints: [
+          { col: 6, row: 9 },
+          { col: 14, row: 9 }
+        ]
       }
     ]
   }
@@ -800,7 +871,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 12: Safehouse Training",
+  phase: "Phase 13: High Security Escape",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
@@ -3288,7 +3359,10 @@ function bindInputListeners() {
 
   if (hudElements.btnNextLevel) {
     hudElements.btnNextLevel.addEventListener("click", () => {
-      if (gameState.currentLevelIndex < LEVEL_CONFIGS.length - 1) {
+      if (
+        gameState.playState === "LEVEL_COMPLETE" &&
+        gameState.currentLevelIndex < LEVEL_CONFIGS.length - 1
+      ) {
         loadLevel(gameState.currentLevelIndex + 1);
       }
       hudElements.btnNextLevel.blur();
@@ -3432,7 +3506,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 12 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 13 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);
