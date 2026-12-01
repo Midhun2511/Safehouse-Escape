@@ -1,11 +1,10 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 3: Player Character System
- * Adds a playable top-down blue operative character with 4-direction
- * WASD / Arrow movement, directional facing, procedural sprite-sheet
- * idle/walk animations, and building/obstacle collision boundaries
- * while preserving all Phase 1 & Phase 2 functionality.
+ * Safehouse Escape — Phase 5: Sprite Collision System
+ * Implements efficient broad-phase + narrow-phase (AABB & Circle)
+ * collision detection against walls, building bounds, and obstacles
+ * with smooth wall sliding and anti-glitch depenetration.
  */
 
 const CANVAS_WIDTH = 960;
@@ -17,8 +16,25 @@ const PX = 2; // 2x2 screen pixels per art pixel (20x20 virtual pixels per 40x40
 
 const PLAYER_SPRITE_SIZE = 32; // 16x16 virtual pixels * PX
 const PLAYER_HITBOX_SIZE = 22;
-const PLAYER_WALK_SPEED = 175;
-const PLAYER_SNEAK_SPEED = 95;
+const PLAYER_RADIUS = PLAYER_HITBOX_SIZE / 2;
+
+const DEFAULT_PLAYER_SPEED = 180;
+const MIN_PLAYER_SPEED = 80;
+const MAX_PLAYER_SPEED = 340;
+const PLAYER_SPEED_STEP = 10;
+const SNEAK_SPEED_MULTIPLIER = 0.55;
+const PLAYER_ACCELERATION = 2400;
+const PLAYER_DECELERATION = 2800;
+const MAX_COLLISION_STEP = 6;
+const COLLISION_SOLVER_ITERATIONS = 3;
+const COLLISION_EPSILON = 0.0001;
+
+const BUILDING_BOUNDS = Object.freeze({
+  minX: GRID_SIZE,
+  minY: GRID_SIZE,
+  maxX: CANVAS_WIDTH - GRID_SIZE,
+  maxY: CANVAS_HEIGHT - GRID_SIZE
+});
 
 const DIRECTION_ROWS = Object.freeze({
   down: 0,
@@ -229,12 +245,13 @@ const levelData = {
   tileSize: GRID_SIZE,
   map: LEVEL_MAP,
   obstacles: [],
+  obstacleGrid: [],
   playerStart: PLAYER_START,
   safeExit: SAFE_EXIT
 };
 
 const gameState = {
-  phase: "Phase 3: Player Character System",
+  phase: "Phase 5: Sprite Collision System",
   status: "UNDETECTED",
   objective: "Reach Extraction",
   intelCollected: 0,
@@ -244,19 +261,19 @@ const gameState = {
   pulseTime: 0
 };
 
-const inputState = {
-  up: false,
-  down: false,
-  left: false,
-  right: false,
-  sneak: false
-};
+// Track distinct physical key codes so OS key-repeat or multi-key combos never cause bugs
+const pressedKeys = new Set();
 
 const player = {
   x: PLAYER_START.x + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
   y: PLAYER_START.y + (GRID_SIZE - PLAYER_HITBOX_SIZE) / 2,
+  vx: 0,
+  vy: 0,
   width: PLAYER_HITBOX_SIZE,
   height: PLAYER_HITBOX_SIZE,
+  radius: PLAYER_RADIUS,
+  baseSpeed: DEFAULT_PLAYER_SPEED,
+  sneakMultiplier: SNEAK_SPEED_MULTIPLIER,
   facing: "down",
   isMoving: false,
   isSneaking: false,
@@ -268,6 +285,7 @@ let canvas = null;
 let ctx = null;
 let staticLayerCanvas = null;
 let playerSpriteSheet = null;
+let collisionQueryId = 0;
 
 const hudElements = {
   buildStatus: null,
@@ -275,7 +293,9 @@ const hudElements = {
   objective: null,
   intel: null,
   timer: null,
-  resolutionInfo: null
+  resolutionInfo: null,
+  speedSlider: null,
+  speedValue: null
 };
 
 /**
@@ -947,7 +967,7 @@ function drawPlayer(context) {
 }
 
 /**
- * Check axis-aligned overlap between two rectangles.
+ * Broad-phase AABB overlap test between two axis-aligned rectangles.
  * @param {{x:number, y:number, width:number, height:number}} a
  * @param {{x:number, y:number, width:number, height:number}} b
  * @returns {boolean}
@@ -962,143 +982,418 @@ function rectsOverlap(a, b) {
 }
 
 /**
- * Return true if the candidate hitbox stays inside canvas bounds and avoids walls/obstacles.
- * @param {number} x
- * @param {number} y
- * @returns {boolean}
+ * Narrow-phase Circle-vs-Rectangle intersection test.
+ * Returns minimum translation vector {pushX, pushY} or null if separated.
+ * @param {{x:number, y:number, radius:number}} circle
+ * @param {{x:number, y:number, width:number, height:number}} rect
+ * @returns {{pushX:number, pushY:number}|null}
  */
-function canOccupyPosition(x, y) {
-  if (
-    x < 0 ||
-    y < 0 ||
-    x + player.width > CANVAS_WIDTH ||
-    y + player.height > CANVAS_HEIGHT
-  ) {
-    return false;
+function resolveCircleRect(circle, rect) {
+  const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
+  const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
+  const dx = circle.x - closestX;
+  const dy = circle.y - closestY;
+  const distSq = dx * dx + dy * dy;
+
+  if (distSq >= circle.radius * circle.radius) {
+    return null;
   }
 
-  const leftCol = Math.floor(x / GRID_SIZE);
-  const rightCol = Math.floor((x + player.width - 0.001) / GRID_SIZE);
-  const topRow = Math.floor(y / GRID_SIZE);
-  const bottomRow = Math.floor((y + player.height - 0.001) / GRID_SIZE);
-
-  for (let row = topRow; row <= bottomRow; row++) {
-    for (let col = leftCol; col <= rightCol; col++) {
-      if (getTile(col, row) === TILE_TYPES.WALL) {
-        return false;
-      }
-    }
+  if (distSq > COLLISION_EPSILON) {
+    const dist = Math.sqrt(distSq);
+    const overlap = circle.radius - dist;
+    return {
+      pushX: (dx / dist) * overlap,
+      pushY: (dy / dist) * overlap
+    };
   }
 
-  const candidate = { x, y, width: player.width, height: player.height };
-  for (const obs of levelData.obstacles) {
-    if (obs.solid && rectsOverlap(candidate, obs.hitbox)) {
-      return false;
-    }
-  }
+  // Fallback if circle center lies inside the rectangle: eject along shallowest face
+  const toLeft = circle.x - rect.x;
+  const toRight = rect.x + rect.width - circle.x;
+  const toTop = circle.y - rect.y;
+  const toBottom = rect.y + rect.height - circle.y;
+  const minEdge = Math.min(toLeft, toRight, toTop, toBottom);
 
-  return true;
+  if (minEdge === toLeft) return { pushX: -(toLeft + circle.radius), pushY: 0 };
+  if (minEdge === toRight) return { pushX: toRight + circle.radius, pushY: 0 };
+  if (minEdge === toTop) return { pushX: 0, pushY: -(toTop + circle.radius) };
+  return { pushX: 0, pushY: toBottom + circle.radius };
 }
 
 /**
- * Update player position, facing direction, collision clamping, and sprite animation.
+ * Narrow-phase Circle-vs-Circle intersection test.
+ * Returns minimum translation vector {pushX, pushY} or null if separated.
+ * @param {{x:number, y:number, radius:number}} c1
+ * @param {{x:number, y:number, radius:number}} c2
+ * @returns {{pushX:number, pushY:number}|null}
+ */
+function resolveCircleCircle(c1, c2) {
+  const dx = c1.x - c2.x;
+  const dy = c1.y - c2.y;
+  const minDist = c1.radius + c2.radius;
+  const distSq = dx * dx + dy * dy;
+
+  if (distSq >= minDist * minDist) {
+    return null;
+  }
+
+  if (distSq <= COLLISION_EPSILON) {
+    return { pushX: 0, pushY: minDist };
+  }
+
+  const dist = Math.sqrt(distSq);
+  const overlap = minDist - dist;
+  return {
+    pushX: (dx / dist) * overlap,
+    pushY: (dy / dist) * overlap
+  };
+}
+
+/**
+ * Clamp a player circle strictly inside the interior building bounds.
+ * @param {{x:number, y:number, radius:number}} circle
+ */
+function clampCircleToBuilding(circle) {
+  circle.x = Math.max(
+    BUILDING_BOUNDS.minX + circle.radius,
+    Math.min(BUILDING_BOUNDS.maxX - circle.radius, circle.x)
+  );
+  circle.y = Math.max(
+    BUILDING_BOUNDS.minY + circle.radius,
+    Math.min(BUILDING_BOUNDS.maxY - circle.radius, circle.y)
+  );
+}
+
+/**
+ * Resolve collisions against building bounds, wall tiles, and nearby obstacles
+ * using spatial grid lookup and iterative minimum-translation depenetration.
+ */
+function resolvePlayerCollisions() {
+  const r = player.radius;
+  const circle = {
+    x: player.x + r,
+    y: player.y + r,
+    radius: r
+  };
+  const wallTileRect = { x: 0, y: 0, width: GRID_SIZE, height: GRID_SIZE };
+
+  clampCircleToBuilding(circle);
+
+  for (let iter = 0; iter < COLLISION_SOLVER_ITERATIONS; iter++) {
+    let resolvedAny = false;
+
+    const leftCol = Math.max(0, Math.floor((circle.x - r) / GRID_SIZE));
+    const rightCol = Math.min(GRID_COLS - 1, Math.floor((circle.x + r) / GRID_SIZE));
+    const topRow = Math.max(0, Math.floor((circle.y - r) / GRID_SIZE));
+    const bottomRow = Math.min(GRID_ROWS - 1, Math.floor((circle.y + r) / GRID_SIZE));
+
+    // 1. Player-to-wall collision (only the 1-4 tiles overlapping player bounds)
+    for (let row = topRow; row <= bottomRow; row++) {
+      for (let col = leftCol; col <= rightCol; col++) {
+        if (getTile(col, row) !== TILE_TYPES.WALL) {
+          continue;
+        }
+        wallTileRect.x = col * GRID_SIZE;
+        wallTileRect.y = row * GRID_SIZE;
+        const hit = resolveCircleRect(circle, wallTileRect);
+        if (hit) {
+          circle.x += hit.pushX;
+          circle.y += hit.pushY;
+          resolvedAny = true;
+        }
+      }
+    }
+
+    // 2. Player-to-obstacle collision (spatial grid broad-phase + shape narrow-phase)
+    collisionQueryId += 1;
+    const playerBox = {
+      x: circle.x - r,
+      y: circle.y - r,
+      width: player.width,
+      height: player.height
+    };
+
+    for (let row = topRow; row <= bottomRow; row++) {
+      const gridRow = levelData.obstacleGrid[row];
+      if (!gridRow) continue;
+
+      for (let col = leftCol; col <= rightCol; col++) {
+        const cellObstacles = gridRow[col];
+        if (!cellObstacles) continue;
+
+        for (let k = 0; k < cellObstacles.length; k++) {
+          const obs = cellObstacles[k];
+          if (!obs.solid || obs._lastQueryId === collisionQueryId) {
+            continue;
+          }
+          obs._lastQueryId = collisionQueryId;
+
+          // Broad-phase AABB rejection
+          if (!rectsOverlap(playerBox, obs.hitbox)) {
+            continue;
+          }
+
+          // Narrow-phase circle vs circle (round props) or circle vs rect (furniture/crates)
+          const hit =
+            obs.shape === "circle"
+              ? resolveCircleCircle(circle, obs.circle)
+              : resolveCircleRect(circle, obs.hitbox);
+
+          if (hit) {
+            circle.x += hit.pushX;
+            circle.y += hit.pushY;
+            playerBox.x = circle.x - r;
+            playerBox.y = circle.y - r;
+            resolvedAny = true;
+          }
+        }
+      }
+    }
+
+    clampCircleToBuilding(circle);
+
+    if (!resolvedAny) {
+      break;
+    }
+  }
+
+  player.x = circle.x - r;
+  player.y = circle.y - r;
+}
+
+/**
+ * Clamp and apply a new base movement speed for the player, syncing the UI.
+ * @param {number} nextSpeed
+ */
+function setPlayerSpeed(nextSpeed) {
+  const clamped = Math.max(
+    MIN_PLAYER_SPEED,
+    Math.min(MAX_PLAYER_SPEED, Math.round(nextSpeed / PLAYER_SPEED_STEP) * PLAYER_SPEED_STEP)
+  );
+  player.baseSpeed = clamped;
+
+  if (hudElements.speedSlider) {
+    hudElements.speedSlider.value = String(clamped);
+  }
+  if (hudElements.speedValue) {
+    hudElements.speedValue.textContent = `${clamped} px/s`;
+  }
+}
+
+/**
+ * Adjust the player's base movement speed by a signed delta.
+ * @param {number} delta
+ */
+function adjustPlayerSpeed(delta) {
+  setPlayerSpeed(player.baseSpeed + delta);
+}
+
+/**
+ * Linearly move a numeric value toward a target by at most maxDelta.
+ * @param {number} current
+ * @param {number} target
+ * @param {number} maxDelta
+ * @returns {number}
+ */
+function moveToward(current, target, maxDelta) {
+  if (Math.abs(target - current) <= maxDelta) {
+    return target;
+  }
+  return current + Math.sign(target - current) * maxDelta;
+}
+
+/**
+ * Read normalized movement input vector and sneak state from pressedKeys.
+ * @returns {{dirX: number, dirY: number, isSneaking: boolean}}
+ */
+function getMovementInput() {
+  const up = pressedKeys.has("KeyW") || pressedKeys.has("ArrowUp");
+  const down = pressedKeys.has("KeyS") || pressedKeys.has("ArrowDown");
+  const left = pressedKeys.has("KeyA") || pressedKeys.has("ArrowLeft");
+  const right = pressedKeys.has("KeyD") || pressedKeys.has("ArrowRight");
+  const isSneaking = pressedKeys.has("ShiftLeft") || pressedKeys.has("ShiftRight");
+
+  const rawX = (right ? 1 : 0) - (left ? 1 : 0);
+  const rawY = (down ? 1 : 0) - (up ? 1 : 0);
+
+  if (rawX === 0 && rawY === 0) {
+    return { dirX: 0, dirY: 0, isSneaking };
+  }
+
+  // Normalize vector length so diagonal movement never exceeds cardinal speed
+  const length = Math.hypot(rawX, rawY);
+  return {
+    dirX: rawX / length,
+    dirY: rawY / length,
+    isSneaking
+  };
+}
+
+/**
+ * Move the player in safe sub-steps while resolving wall/obstacle collisions
+ * so the character slides smoothly along surfaces without tunneling or glitches.
+ * @param {number} deltaX
+ * @param {number} deltaY
+ */
+function movePlayerWithCollision(deltaX, deltaY) {
+  const totalDist = Math.hypot(deltaX, deltaY);
+  if (totalDist === 0) {
+    resolvePlayerCollisions();
+    return;
+  }
+
+  const steps = Math.max(1, Math.ceil(totalDist / MAX_COLLISION_STEP));
+  const stepX = deltaX / steps;
+  const stepY = deltaY / steps;
+
+  for (let i = 0; i < steps; i++) {
+    const prevX = player.x;
+    const prevY = player.y;
+
+    player.x += stepX;
+    player.y += stepY;
+    resolvePlayerCollisions();
+
+    const actualX = player.x - prevX;
+    const actualY = player.y - prevY;
+
+    // Cancel velocity along an axis only if completely blocked on that axis
+    if (Math.abs(stepX) > 0.01 && Math.abs(actualX) < 0.02) {
+      player.vx = 0;
+    }
+    if (Math.abs(stepY) > 0.01 && Math.abs(actualY) < 0.02) {
+      player.vy = 0;
+    }
+  }
+}
+
+/**
+ * Update player velocity, delta-time position, facing, collision bounds, and animation.
  * @param {number} deltaSeconds
  */
 function updatePlayer(deltaSeconds) {
-  const moveX = (inputState.right ? 1 : 0) - (inputState.left ? 1 : 0);
-  const moveY = (inputState.down ? 1 : 0) - (inputState.up ? 1 : 0);
+  const { dirX, dirY, isSneaking } = getMovementInput();
+  const hasInput = dirX !== 0 || dirY !== 0;
 
-  player.isSneaking = inputState.sneak;
-  player.isMoving = moveX !== 0 || moveY !== 0;
+  player.isSneaking = isSneaking;
+  const activeSpeed = isSneaking
+    ? player.baseSpeed * player.sneakMultiplier
+    : player.baseSpeed;
+
+  const targetVx = dirX * activeSpeed;
+  const targetVy = dirY * activeSpeed;
+  const rate = (hasInput ? PLAYER_ACCELERATION : PLAYER_DECELERATION) * deltaSeconds;
+
+  player.vx = moveToward(player.vx, targetVx, rate);
+  player.vy = moveToward(player.vy, targetVy, rate);
+
+  // Clamp combined velocity magnitude to activeSpeed so direction transitions never overshoot
+  const currentSpeed = Math.hypot(player.vx, player.vy);
+  if (currentSpeed > activeSpeed && currentSpeed > 0) {
+    const scale = activeSpeed / currentSpeed;
+    player.vx *= scale;
+    player.vy *= scale;
+  }
+
+  movePlayerWithCollision(player.vx * deltaSeconds, player.vy * deltaSeconds);
+
+  player.isMoving = hasInput || Math.hypot(player.vx, player.vy) > 5;
+
+  if (hasInput) {
+    if (Math.abs(dirX) >= Math.abs(dirY) && dirX !== 0) {
+      player.facing = dirX > 0 ? "right" : "left";
+    } else if (dirY !== 0) {
+      player.facing = dirY > 0 ? "down" : "up";
+    }
+  }
 
   if (player.isMoving) {
-    // Update facing direction to match movement vector
-    if (Math.abs(moveX) >= Math.abs(moveY) && moveX !== 0) {
-      player.facing = moveX > 0 ? "right" : "left";
-    } else if (moveY !== 0) {
-      player.facing = moveY > 0 ? "down" : "up";
-    }
-
-    const length = Math.hypot(moveX, moveY);
-    const speed = player.isSneaking ? PLAYER_SNEAK_SPEED : PLAYER_WALK_SPEED;
-    const stepX = (moveX / length) * speed * deltaSeconds;
-    const stepY = (moveY / length) * speed * deltaSeconds;
-
-    // Separate-axis collision resolution for smooth sliding along walls and furniture
-    if (stepX !== 0 && canOccupyPosition(player.x + stepX, player.y)) {
-      player.x += stepX;
-    }
-    if (stepY !== 0 && canOccupyPosition(player.x, player.y + stepY)) {
-      player.y += stepY;
-    }
-
-    // 4-step walk cycle: [walkA (2), idleA (0), walkB (3), idleA (0)]
+    // Scale stride cadence proportionally to current movement speed
     const walkSequence = [2, 0, 3, 0];
-    const stepDuration = player.isSneaking ? 0.17 : 0.11;
+    const effectiveSpeed = Math.max(60, Math.hypot(player.vx, player.vy));
+    const stepDuration = Math.max(0.06, 19 / effectiveSpeed);
     player.animTimer += deltaSeconds;
     const stepIndex = Math.floor(player.animTimer / stepDuration) % walkSequence.length;
     player.animFrame = walkSequence[stepIndex];
   } else {
-    // 2-frame idle breathing animation
     player.animTimer += deltaSeconds;
     player.animFrame = Math.floor(player.animTimer / 0.45) % 2;
   }
 }
 
 /**
- * Map keyboard events to WASD, Arrow keys, and Shift sneak state.
+ * Handle keydown and keyup events while ignoring OS key auto-repeat.
  * @param {KeyboardEvent} event
  * @param {boolean} isPressed
  */
 function handleKeyEvent(event, isPressed) {
-  switch (event.code) {
-    case "KeyW":
-    case "ArrowUp":
-      if (event.code === "ArrowUp") event.preventDefault();
-      inputState.up = isPressed;
-      break;
-    case "KeyS":
-    case "ArrowDown":
-      if (event.code === "ArrowDown") event.preventDefault();
-      inputState.down = isPressed;
-      break;
-    case "KeyA":
-    case "ArrowLeft":
-      if (event.code === "ArrowLeft") event.preventDefault();
-      inputState.left = isPressed;
-      break;
-    case "KeyD":
-    case "ArrowRight":
-      if (event.code === "ArrowRight") event.preventDefault();
-      inputState.right = isPressed;
-      break;
-    case "ShiftLeft":
-    case "ShiftRight":
-      inputState.sneak = isPressed;
-      break;
-    default:
-      break;
+  const { code } = event;
+
+  // Prevent browser scrolling or range slider capture on arrow keys
+  if (
+    code === "ArrowUp" ||
+    code === "ArrowDown" ||
+    code === "ArrowLeft" ||
+    code === "ArrowRight"
+  ) {
+    event.preventDefault();
+    if (hudElements.speedSlider && document.activeElement === hudElements.speedSlider) {
+      hudElements.speedSlider.blur();
+    }
+  }
+
+  if (isPressed) {
+    // Ignore repeated keydown events generated while a key is held down
+    if (event.repeat) {
+      return;
+    }
+
+    if (code === "Minus" || code === "NumpadSubtract" || code === "BracketLeft") {
+      adjustPlayerSpeed(-PLAYER_SPEED_STEP);
+      return;
+    }
+    if (code === "Equal" || code === "NumpadAdd" || code === "BracketRight") {
+      adjustPlayerSpeed(PLAYER_SPEED_STEP);
+      return;
+    }
+
+    pressedKeys.add(code);
+  } else {
+    pressedKeys.delete(code);
   }
 }
 
 /**
- * Reset movement inputs when window loses focus so keys never get stuck.
+ * Reset held keys and residual velocity when window loses focus so movement never sticks.
  */
 function clearInputState() {
-  inputState.up = false;
-  inputState.down = false;
-  inputState.left = false;
-  inputState.right = false;
-  inputState.sneak = false;
+  pressedKeys.clear();
+  player.vx = 0;
+  player.vy = 0;
 }
 
 /**
- * Attach keyboard and focus listeners for player controls.
+ * Attach keyboard, focus, and UI speed-slider listeners.
  */
 function bindInputListeners() {
   window.addEventListener("keydown", (event) => handleKeyEvent(event, true));
   window.addEventListener("keyup", (event) => handleKeyEvent(event, false));
   window.addEventListener("blur", clearInputState);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearInputState();
+    }
+  });
+
+  if (hudElements.speedSlider) {
+    hudElements.speedSlider.addEventListener("input", (event) => {
+      setPlayerSpeed(Number(event.target.value));
+    });
+    hudElements.speedSlider.addEventListener("change", (event) => {
+      event.target.blur();
+    });
+  }
 }
 
 /**
@@ -1149,29 +1444,75 @@ function gameLoop(timestamp) {
 }
 
 /**
- * Populate pixel coordinates and collision hitboxes for all building obstacles.
+ * Populate obstacle shapes (rect/circle), collision bounds, and the spatial lookup grid.
  */
 function buildLevelData() {
+  levelData.obstacleGrid = Array.from({ length: GRID_ROWS }, () =>
+    Array.from({ length: GRID_COLS }, () => [])
+  );
+
   levelData.obstacles = LEVEL_OBSTACLES.map((obs) => {
     const x = obs.col * GRID_SIZE;
     const y = obs.row * GRID_SIZE;
     const width = obs.cols * GRID_SIZE;
     const height = obs.rows * GRID_SIZE;
 
-    return {
+    let shape = "rect";
+    let hitbox = {
+      x: x + 4,
+      y: y + 4,
+      width: width - 8,
+      height: height - 6
+    };
+    let circle = null;
+
+    if (obs.type === "plant") {
+      shape = "circle";
+      circle = {
+        x: x + width / 2,
+        y: y + height / 2,
+        radius: 13
+      };
+      hitbox = {
+        x: circle.x - circle.radius,
+        y: circle.y - circle.radius,
+        width: circle.radius * 2,
+        height: circle.radius * 2
+      };
+    } else if (obs.type === "chair") {
+      hitbox = {
+        x: x + 8,
+        y: y + 8,
+        width: width - 16,
+        height: height - 16
+      };
+    }
+
+    const built = {
       ...obs,
       x,
       y,
       width,
       height,
-      hitbox: {
-        x: x + 4,
-        y: y + 4,
-        width: width - 8,
-        height: height - 6
-      },
-      solid: true
+      shape,
+      hitbox,
+      circle,
+      solid: true,
+      _lastQueryId: 0
     };
+
+    const minCol = Math.max(0, Math.floor(hitbox.x / GRID_SIZE));
+    const maxCol = Math.min(GRID_COLS - 1, Math.floor((hitbox.x + hitbox.width) / GRID_SIZE));
+    const minRow = Math.max(0, Math.floor(hitbox.y / GRID_SIZE));
+    const maxRow = Math.min(GRID_ROWS - 1, Math.floor((hitbox.y + hitbox.height) / GRID_SIZE));
+
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        levelData.obstacleGrid[r][c].push(built);
+      }
+    }
+
+    return built;
   });
 }
 
@@ -1202,19 +1543,23 @@ function init() {
   hudElements.intel = document.getElementById("hudIntel");
   hudElements.timer = document.getElementById("hudTimer");
   hudElements.resolutionInfo = document.getElementById("resolutionInfo");
+  hudElements.speedSlider = document.getElementById("speedSlider");
+  hudElements.speedValue = document.getElementById("speedValue");
 
   if (hudElements.buildStatus) {
-    hudElements.buildStatus.textContent = "Phase 3 \u2022 Player System";
+    hudElements.buildStatus.textContent = "Phase 5 \u2022 Sprite Collision";
   }
 
   buildLevelData();
   buildStaticLayer();
   buildPlayerSpriteSheet();
   bindInputListeners();
+  setPlayerSpeed(DEFAULT_PLAYER_SPEED);
+  resolvePlayerCollisions();
   updateHUD();
 
   console.info(
-    `Safehouse Escape Phase 3 initialized (${CANVAS_WIDTH}x${CANVAS_HEIGHT}, player at ${PLAYER_START.col},${PLAYER_START.row}).`
+    `Safehouse Escape Phase 5 initialized (${CANVAS_WIDTH}x${CANVAS_HEIGHT}, ${levelData.obstacles.length} spatial-indexed obstacles).`
   );
 
   window.requestAnimationFrame(gameLoop);

@@ -190,7 +190,40 @@ body {
 .controls-hint {
   display: flex;
   flex-wrap: wrap;
+  gap: 12px;
+}
+
+.footer-right {
+  display: flex;
+  align-items: center;
   gap: 14px;
+}
+
+.speed-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.speed-label {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+#speedSlider {
+  width: 84px;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+.speed-value {
+  min-width: 58px;
+  text-align: right;
+  font-family: Consolas, "Courier New", monospace;
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 kbd {
