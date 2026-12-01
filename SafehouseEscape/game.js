@@ -1259,10 +1259,10 @@ function movePlayerWithCollision(deltaX, deltaY) {
     const actualY = player.y - prevY;
 
     // Cancel velocity along an axis only if completely blocked on that axis
-    if (Math.abs(stepX) > 0.01 && Math.abs(actualX) < 0.02) {
+    if (Math.abs(stepX) > COLLISION_EPSILON && Math.abs(actualX) < Math.abs(stepX) * 0.1) {
       player.vx = 0;
     }
-    if (Math.abs(stepY) > 0.01 && Math.abs(actualY) < 0.02) {
+    if (Math.abs(stepY) > COLLISION_EPSILON && Math.abs(actualY) < Math.abs(stepY) * 0.1) {
       player.vy = 0;
     }
   }
