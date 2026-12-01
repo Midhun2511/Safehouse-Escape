@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 18: Graphics and Animation
- * Preserves existing gameplay while refining directional sprite sheets, cached
+ * Safehouse Escape — Phase 19: Testing and Bug Fixing
+ * Preserves existing gameplay and includes directional sprite sheets, cached
  * building textures, camera animation, vision lighting, and escape/detection effects.
  */
 
@@ -877,7 +877,7 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 17: Audio System",
+  phase: "Phase 19: Testing and Bug Fixing",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
@@ -4293,7 +4293,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 17 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 19 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);
