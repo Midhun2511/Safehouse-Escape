@@ -24,10 +24,14 @@
           <button type="button" class="lvl-btn" data-level="4" title="Level 4: Dangerous Warehouse" disabled>L4</button>
           <button type="button" class="lvl-btn" data-level="5" title="Level 5: Final Escape Mission" disabled>L5</button>
         </nav>
+        <button type="button" class="action-btn" id="btnPause" title="Pause or resume the mission" disabled>
+          Pause
+        </button>
         <button type="button" class="action-btn btn-restart" id="btnRestartLevel" title="Restart Current Level (R)">
           Restart Level
         </button>
-        <div class="build-status" id="buildStatus">Phase 15 &bull; Timer and Scoring</div>
+        <button type="button" class="action-btn" id="btnMainMenu">Main Menu</button>
+        <div class="build-status" id="buildStatus">Phase 16 &bull; Main Menu and Controls</div>
       </div>
     </header>
 
@@ -99,6 +103,19 @@
           </div>
         </div>
       </div>
+
+      <div class="pause-overlay hidden" id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+        <div class="pause-card">
+          <span class="overlay-badge">TACTICAL PAUSE</span>
+          <h2 class="overlay-title" id="pauseTitle">Mission Paused</h2>
+          <p class="overlay-message">The countdown and security patrols are paused.</p>
+          <div class="overlay-actions">
+            <button type="button" class="action-btn btn-primary" id="btnResume">Resume</button>
+            <button type="button" class="action-btn btn-secondary" id="btnPauseRestart">Restart Level</button>
+            <button type="button" class="action-btn btn-secondary" id="btnPauseMainMenu">Main Menu</button>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- Footer Controls & Info Bar -->
@@ -110,6 +127,7 @@
         <span><kbd>E</kbd> Hide / Exit</span>
         <span><kbd>-</kbd> / <kbd>+</kbd> Speed</span>
         <span><kbd>R</kbd> Restart</span>
+        <span><kbd>Esc</kbd> Pause / Resume</span>
       </div>
       <div class="footer-right">
         <label class="speed-control" for="speedSlider">
@@ -128,6 +146,59 @@
         <div class="resolution-info" id="resolutionInfo">960 &times; 600 Canvas</div>
       </div>
     </footer>
+  </div>
+
+  <div class="main-menu-overlay" id="mainMenuOverlay" role="dialog" aria-modal="true" aria-labelledby="mainMenuTitle">
+    <section class="menu-card" id="menuHome">
+      <span class="title-badge">STEALTH OPS // FIELD ACCESS</span>
+      <h2 class="menu-title" id="mainMenuTitle">Safehouse Escape</h2>
+      <p class="menu-description">Slip past security, stay out of sight, and reach the extraction zone.</p>
+      <div class="menu-actions">
+        <button type="button" class="action-btn btn-primary menu-action" id="btnPlayGame">Play Game</button>
+        <button type="button" class="action-btn btn-secondary menu-action" id="btnOpenLevelSelection">Level Selection</button>
+        <button type="button" class="action-btn btn-secondary menu-action" id="btnOpenInstructions">Instructions</button>
+      </div>
+      <p class="menu-footnote">Five missions. One clean escape.</p>
+    </section>
+
+    <section class="menu-card hidden" id="menuLevelSelection" aria-labelledby="levelSelectionTitle">
+      <span class="title-badge">MISSION SELECT</span>
+      <h2 class="menu-title" id="levelSelectionTitle">Choose a Level</h2>
+      <p class="menu-description">Only unlocked missions can be selected.</p>
+      <div class="menu-level-list" id="menuLevelList">
+        <button type="button" class="menu-level-btn" data-menu-level="1">
+          <span class="menu-level-number">01</span><span class="menu-level-name">Safehouse Training</span><span class="menu-level-lock">UNLOCKED</span>
+        </button>
+        <button type="button" class="menu-level-btn" data-menu-level="2" disabled>
+          <span class="menu-level-number">02</span><span class="menu-level-name">High Security Escape</span><span class="menu-level-lock">LOCKED</span>
+        </button>
+        <button type="button" class="menu-level-btn" data-menu-level="3" disabled>
+          <span class="menu-level-number">03</span><span class="menu-level-name">Security Control Center</span><span class="menu-level-lock">LOCKED</span>
+        </button>
+        <button type="button" class="menu-level-btn" data-menu-level="4" disabled>
+          <span class="menu-level-number">04</span><span class="menu-level-name">Dangerous Warehouse</span><span class="menu-level-lock">LOCKED</span>
+        </button>
+        <button type="button" class="menu-level-btn" data-menu-level="5" disabled>
+          <span class="menu-level-number">05</span><span class="menu-level-name">Final Escape Mission</span><span class="menu-level-lock">LOCKED</span>
+        </button>
+      </div>
+      <button type="button" class="action-btn btn-secondary menu-back" id="btnLevelsBack">Back</button>
+    </section>
+
+    <section class="menu-card hidden" id="menuInstructions" aria-labelledby="instructionsTitle">
+      <span class="title-badge">FIELD MANUAL</span>
+      <h2 class="menu-title" id="instructionsTitle">Instructions</h2>
+      <p class="menu-description">Reach the green safe zone without being caught. Use cover and watch patrols.</p>
+      <ul class="instruction-list">
+        <li><kbd>WASD</kbd> / <kbd>Arrow Keys</kbd><span>Move</span></li>
+        <li><kbd>Shift</kbd><span>Sneak with reduced detection</span></li>
+        <li><kbd>C</kbd><span>Crouch to stay less visible</span></li>
+        <li><kbd>E</kbd><span>Hide beside furniture or crates</span></li>
+        <li><kbd>Esc</kbd><span>Pause or resume the mission</span></li>
+        <li><kbd>R</kbd><span>Restart the current level</span></li>
+      </ul>
+      <button type="button" class="action-btn btn-secondary menu-back" id="btnInstructionsBack">Back</button>
+    </section>
   </div>
 </body>
 </html>

@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Safehouse Escape — Phase 15: Timer and Scoring
+ * Safehouse Escape — Phase 16: Main Menu and Game Controls
  * Preserves all Phase 1-5 systems (960x600 pixel-art canvas, sprite sheets,
  * delta-time movement, spatial-grid collision, wall sliding) and adds:
  * - 5 unique playable levels with increasing difficulty
@@ -871,14 +871,14 @@ const levelData = {
 };
 
 const gameState = {
-  phase: "Phase 15: Timer and Scoring",
+  phase: "Phase 16: Main Menu and Game Controls",
   currentLevelIndex: 0,
   unlockedLevel: 1,
   completedLevels: new Set(),
   levelBestScores: {},
   totalScore: 0,
   timeRemaining: 90,
-  playState: "READY", // "READY" | "PLAYING" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
+  playState: "READY", // "READY" | "PLAYING" | "PAUSED" | "LEVEL_COMPLETE" | "GAME_OVER" | "VICTORY"
   missionMessage: "",
   detectionLevel: 0, // 0..1 guard/camera proximity awareness
   detectionStatus: "UNDETECTED",
@@ -941,6 +941,8 @@ const hudElements = {
   hiding: null,
   score: null,
   timer: null,
+  btnPause: null,
+  btnMainMenu: null,
   resolutionInfo: null,
   speedSlider: null,
   speedValue: null,
@@ -953,7 +955,21 @@ const hudElements = {
   overlayMessage: null,
   overlayStats: null,
   btnNextLevel: null,
-  btnOverlayRestart: null
+  btnOverlayRestart: null,
+  pauseOverlay: null,
+  btnResume: null,
+  btnPauseRestart: null,
+  btnPauseMainMenu: null,
+  mainMenuOverlay: null,
+  menuHome: null,
+  menuLevelSelection: null,
+  menuInstructions: null,
+  btnPlayGame: null,
+  btnOpenLevelSelection: null,
+  btnOpenInstructions: null,
+  btnLevelsBack: null,
+  btnInstructionsBack: null,
+  menuLevelButtons: []
 };
 
 /**
@@ -1072,6 +1088,8 @@ function getMissionMessage() {
   switch (gameState.playState) {
     case "READY":
       return `Ready — press WASD or an arrow key to begin ${levelData.config.name}.`;
+    case "PAUSED":
+      return "Mission paused. Resume when you are ready.";
     case "LEVEL_COMPLETE":
       return `Level complete. Level ${levelData.config.id + 1} is unlocked.`;
     case "VICTORY":
@@ -1125,6 +1143,7 @@ function updateHUD() {
     const labelMap = {
       READY: "READY",
       PLAYING: "PLAYING",
+      PAUSED: "PAUSED",
       LEVEL_COMPLETE: "WON",
       GAME_OVER: "LOST",
       VICTORY: "WON"
@@ -1132,6 +1151,7 @@ function updateHUD() {
     const toneMap = {
       READY: "status-caution",
       PLAYING: "status-safe",
+      PAUSED: "status-caution",
       LEVEL_COMPLETE: "status-safe",
       GAME_OVER: "status-alert",
       VICTORY: "status-caution"
@@ -1144,6 +1164,7 @@ function updateHUD() {
     const stateClassMap = {
       READY: "mission-ready",
       PLAYING: "mission-playing",
+      PAUSED: "mission-paused",
       LEVEL_COMPLETE: "mission-won",
       GAME_OVER: "mission-lost",
       VICTORY: "mission-won"
@@ -1152,6 +1173,7 @@ function updateHUD() {
     hudElements.missionBanner.classList.remove(
       "mission-ready",
       "mission-playing",
+      "mission-paused",
       "mission-won",
       "mission-lost"
     );
@@ -1234,6 +1256,12 @@ function updateHUD() {
     }
   }
 
+  if (hudElements.btnPause) {
+    const canPause = gameState.playState === "PLAYING" || gameState.playState === "PAUSED";
+    hudElements.btnPause.disabled = !canPause;
+    hudElements.btnPause.textContent = gameState.playState === "PAUSED" ? "Resume" : "Pause";
+  }
+
   if (hudElements.resolutionInfo) {
     hudElements.resolutionInfo.textContent = `${CANVAS_WIDTH} \u00d7 ${CANVAS_HEIGHT} Canvas`;
   }
@@ -1243,6 +1271,18 @@ function updateHUD() {
     btn.disabled = lvl > gameState.unlockedLevel;
     btn.classList.toggle("active", lvl === cfg.id);
     btn.classList.toggle("completed", gameState.completedLevels.has(lvl));
+  }
+
+  for (const btn of hudElements.menuLevelButtons) {
+    const lvl = Number(btn.dataset.menuLevel);
+    const unlocked = lvl <= gameState.unlockedLevel;
+    const completed = gameState.completedLevels.has(lvl);
+    btn.disabled = !unlocked;
+    btn.classList.toggle("completed", completed);
+    const lockLabel = btn.querySelector(".menu-level-lock");
+    if (lockLabel) {
+      lockLabel.textContent = completed ? "COMPLETE" : unlocked ? "UNLOCKED" : "LOCKED";
+    }
   }
 }
 
@@ -3111,9 +3151,10 @@ function completeCurrentLevel() {
 /**
  * Begin a fresh run while retaining unlocked levels and saved per-level records.
  */
-function startNewGame() {
+function startNewGame(levelIndex = 0) {
   gameState.totalScore = 0;
-  loadLevel(0);
+  closeMainMenu();
+  loadLevel(levelIndex);
 }
 
 /**
@@ -3264,6 +3305,7 @@ function loadLevel(levelIndex) {
 
   clearInputState();
   hideOverlay();
+  hidePauseOverlay();
   updateHUD();
 }
 
@@ -3352,12 +3394,115 @@ function beginMission() {
 }
 
 /**
+ * Show one of the main-menu panels and move focus into it.
+ * @param {"home"|"levels"|"instructions"} section
+ */
+function showMainMenuSection(section) {
+  const sections = {
+    home: hudElements.menuHome,
+    levels: hudElements.menuLevelSelection,
+    instructions: hudElements.menuInstructions
+  };
+  for (const [name, element] of Object.entries(sections)) {
+    if (element) element.classList.toggle("hidden", name !== section);
+  }
+
+  const focusTargets = {
+    home: hudElements.btnPlayGame,
+    levels: hudElements.menuLevelButtons[0],
+    instructions: hudElements.btnInstructionsBack
+  };
+  const focusTarget = focusTargets[section];
+  if (focusTarget && !focusTarget.disabled) focusTarget.focus();
+}
+
+/**
+ * Return to the main menu without advancing or restarting the current level.
+ */
+function openMainMenu() {
+  if (gameState.playState === "PLAYING") {
+    gameState.playState = "PAUSED";
+    clearInputState();
+  }
+  hideOverlay();
+  hidePauseOverlay();
+  if (hudElements.mainMenuOverlay) hudElements.mainMenuOverlay.classList.remove("hidden");
+  showMainMenuSection("home");
+  updateHUD();
+}
+
+function closeMainMenu() {
+  if (hudElements.mainMenuOverlay) hudElements.mainMenuOverlay.classList.add("hidden");
+}
+
+function hidePauseOverlay() {
+  if (hudElements.pauseOverlay) hudElements.pauseOverlay.classList.add("hidden");
+}
+
+function pauseMission() {
+  if (gameState.playState !== "PLAYING") return;
+  gameState.playState = "PAUSED";
+  clearInputState();
+  if (hudElements.pauseOverlay) hudElements.pauseOverlay.classList.remove("hidden");
+  updateHUD();
+  if (hudElements.btnResume) hudElements.btnResume.focus();
+}
+
+function resumeMission() {
+  if (gameState.playState !== "PAUSED") return;
+  hidePauseOverlay();
+  gameState.playState = "PLAYING";
+  updateHUD();
+  if (hudElements.btnPause) hudElements.btnPause.focus();
+}
+
+function togglePause() {
+  if (gameState.playState === "PLAYING") {
+    pauseMission();
+  } else if (gameState.playState === "PAUSED") {
+    resumeMission();
+  }
+}
+
+/**
  * Handle keydown and keyup events while ignoring OS key auto-repeat.
  * @param {KeyboardEvent} event
  * @param {boolean} isPressed
  */
 function handleKeyEvent(event, isPressed) {
   const { code } = event;
+
+  if (isPressed && code === "Escape") {
+    event.preventDefault();
+    if (event.repeat) return;
+    const menuIsOpen =
+      hudElements.mainMenuOverlay && !hudElements.mainMenuOverlay.classList.contains("hidden");
+    if (menuIsOpen) {
+      if (hudElements.menuHome && hudElements.menuHome.classList.contains("hidden")) {
+        showMainMenuSection("home");
+      }
+    } else if (gameState.playState === "READY" ||
+               gameState.playState === "LEVEL_COMPLETE" ||
+               gameState.playState === "GAME_OVER" ||
+               gameState.playState === "VICTORY") {
+      openMainMenu();
+    } else {
+      togglePause();
+    }
+    return;
+  }
+
+  if (
+    isPressed &&
+    hudElements.mainMenuOverlay &&
+    !hudElements.mainMenuOverlay.classList.contains("hidden")
+  ) {
+    return;
+  }
+
+  if (isPressed && gameState.playState === "PAUSED" && code !== "KeyR") {
+    return;
+  }
 
   if (
     code === "ArrowUp" ||
@@ -3477,6 +3622,55 @@ function bindInputListeners() {
       hudElements.btnOverlayRestart.blur();
     });
   }
+
+  if (hudElements.btnPause) {
+    hudElements.btnPause.addEventListener("click", togglePause);
+  }
+  if (hudElements.btnResume) {
+    hudElements.btnResume.addEventListener("click", resumeMission);
+  }
+  if (hudElements.btnPauseRestart) {
+    hudElements.btnPauseRestart.addEventListener("click", () => {
+      loadLevel(gameState.currentLevelIndex);
+    });
+  }
+  if (hudElements.btnMainMenu) {
+    hudElements.btnMainMenu.addEventListener("click", openMainMenu);
+  }
+  if (hudElements.btnPauseMainMenu) {
+    hudElements.btnPauseMainMenu.addEventListener("click", openMainMenu);
+  }
+  if (hudElements.btnPlayGame) {
+    hudElements.btnPlayGame.addEventListener("click", () => startNewGame());
+  }
+  if (hudElements.btnOpenLevelSelection) {
+    hudElements.btnOpenLevelSelection.addEventListener("click", () => {
+      showMainMenuSection("levels");
+    });
+  }
+  if (hudElements.btnOpenInstructions) {
+    hudElements.btnOpenInstructions.addEventListener("click", () => {
+      showMainMenuSection("instructions");
+    });
+  }
+  if (hudElements.btnLevelsBack) {
+    hudElements.btnLevelsBack.addEventListener("click", () => {
+      showMainMenuSection("home");
+    });
+  }
+  if (hudElements.btnInstructionsBack) {
+    hudElements.btnInstructionsBack.addEventListener("click", () => {
+      showMainMenuSection("home");
+    });
+  }
+  for (const btn of hudElements.menuLevelButtons) {
+    btn.addEventListener("click", () => {
+      const targetLevel = Number(btn.dataset.menuLevel);
+      if (targetLevel <= gameState.unlockedLevel) {
+        startNewGame(targetLevel - 1);
+      }
+    });
+  }
 }
 
 /**
@@ -3583,6 +3777,8 @@ function init() {
   hudElements.hiding = document.getElementById("hudHiding");
   hudElements.score = document.getElementById("hudScore");
   hudElements.timer = document.getElementById("hudTimer");
+  hudElements.btnPause = document.getElementById("btnPause");
+  hudElements.btnMainMenu = document.getElementById("btnMainMenu");
   hudElements.resolutionInfo = document.getElementById("resolutionInfo");
   hudElements.speedSlider = document.getElementById("speedSlider");
   hudElements.speedValue = document.getElementById("speedValue");
@@ -3596,6 +3792,22 @@ function init() {
   hudElements.overlayStats = document.getElementById("overlayStats");
   hudElements.btnNextLevel = document.getElementById("btnNextLevel");
   hudElements.btnOverlayRestart = document.getElementById("btnOverlayRestart");
+  hudElements.pauseOverlay = document.getElementById("pauseOverlay");
+  hudElements.btnResume = document.getElementById("btnResume");
+  hudElements.btnPauseRestart = document.getElementById("btnPauseRestart");
+  hudElements.btnPauseMainMenu = document.getElementById("btnPauseMainMenu");
+  hudElements.mainMenuOverlay = document.getElementById("mainMenuOverlay");
+  hudElements.menuHome = document.getElementById("menuHome");
+  hudElements.menuLevelSelection = document.getElementById("menuLevelSelection");
+  hudElements.menuInstructions = document.getElementById("menuInstructions");
+  hudElements.btnPlayGame = document.getElementById("btnPlayGame");
+  hudElements.btnOpenLevelSelection = document.getElementById("btnOpenLevelSelection");
+  hudElements.btnOpenInstructions = document.getElementById("btnOpenInstructions");
+  hudElements.btnLevelsBack = document.getElementById("btnLevelsBack");
+  hudElements.btnInstructionsBack = document.getElementById("btnInstructionsBack");
+  hudElements.menuLevelButtons = Array.from(
+    document.querySelectorAll("#menuLevelList .menu-level-btn")
+  );
 
   playerSpriteSheet = buildCharacterSpriteSheet(PLAYER_SPRITE_THEME);
   guardSpriteSheet = buildCharacterSpriteSheet(GUARD_SPRITE_THEME);
@@ -3606,7 +3818,7 @@ function init() {
   loadLevel(0);
 
   console.info(
-    `Safehouse Escape Phase 15 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
+    `Safehouse Escape Phase 16 initialized (${LEVEL_CONFIGS.length} levels, ${CANVAS_WIDTH}x${CANVAS_HEIGHT}).`
   );
 
   window.requestAnimationFrame(gameLoop);
