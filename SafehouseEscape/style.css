@@ -1,0 +1,205 @@
+/* =========================================================
+   Safehouse Escape — Phase 1 Stylesheet
+   ========================================================= */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --bg-page: #070a0f;
+  --bg-panel: #101620;
+  --bg-panel-alt: #151e2b;
+  --border-subtle: #233044;
+  --text-primary: #e6edf5;
+  --text-muted: #8b9bb4;
+  --accent-cyan: #38bdf8;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-red: #ef4444;
+}
+
+html,
+body {
+  min-height: 100%;
+  background-color: var(--bg-page);
+  background-image: radial-gradient(circle at 50% 15%, #121c2d 0%, var(--bg-page) 70%);
+  color: var(--text-primary);
+  font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.4;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+/* Main centered wrapper sized to fit the 960px canvas cleanly */
+.game-shell {
+  width: 100%;
+  max-width: 984px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Header: Title & Phase Badge */
+.game-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 6px;
+}
+
+.title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.title-badge {
+  background-color: rgba(56, 189, 248, 0.14);
+  color: var(--accent-cyan);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+
+.game-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.build-status {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+}
+
+/* HUD Bar */
+.hud-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  background-color: var(--bg-panel-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.hud-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hud-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: var(--text-muted);
+}
+
+.hud-value {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.hud-value.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-value.status-safe {
+  color: var(--accent-emerald);
+}
+
+.hud-value.status-caution {
+  color: var(--accent-amber);
+}
+
+.hud-value.status-alert {
+  color: var(--accent-red);
+}
+
+/* Canvas Viewport Container */
+.canvas-frame {
+  width: 100%;
+  background-color: #05080d;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Keep internal 960x600 resolution while scaling gracefully on smaller screens */
+#gameCanvas {
+  display: block;
+  width: 100%;
+  max-width: 960px;
+  height: auto;
+  aspect-ratio: 960 / 600;
+  background-color: #0b111b;
+}
+
+/* Footer Controls & Resolution Bar */
+.game-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 6px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.controls-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  background-color: var(--bg-panel-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.resolution-info {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.78rem;
+  color: var(--accent-cyan);
+}
+
+@media (max-width: 640px) {
+  .hud-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

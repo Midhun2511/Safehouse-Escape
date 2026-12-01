@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safehouse Escape</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <div class="game-shell">
+    <!-- Top Title Header -->
+    <header class="game-header">
+      <div class="title-group">
+        <span class="title-badge" aria-hidden="true">STEALTH OPS</span>
+        <h1 class="game-title">Safehouse Escape</h1>
+      </div>
+      <div class="build-status" id="buildStatus">Phase 1 &bull; System Ready</div>
+    </header>
+
+    <!-- Heads-Up Display (HUD) -->
+    <section class="hud-bar" aria-label="Game Heads-Up Display">
+      <div class="hud-item">
+        <span class="hud-label">STATUS</span>
+        <span class="hud-value status-safe" id="hudStatus">UNDETECTED</span>
+      </div>
+      <div class="hud-item">
+        <span class="hud-label">OBJECTIVE</span>
+        <span class="hud-value" id="hudObjective">Reach Extraction</span>
+      </div>
+      <div class="hud-item">
+        <span class="hud-label">INTEL</span>
+        <span class="hud-value tabular" id="hudIntel">0 / 3</span>
+      </div>
+      <div class="hud-item">
+        <span class="hud-label">TIME</span>
+        <span class="hud-value tabular" id="hudTimer">00:00</span>
+      </div>
+    </section>
+
+    <!-- Main 960x600 HTML5 Canvas Viewport -->
+    <main class="canvas-frame">
+      <canvas id="gameCanvas" width="960" height="600">
+        Your browser does not support the HTML5 Canvas element. Please use Google Chrome.
+      </canvas>
+    </main>
+
+    <!-- Footer Controls & Info Bar -->
+    <footer class="game-footer">
+      <div class="controls-hint">
+        <span><kbd>WASD</kbd> / <kbd>Arrows</kbd> Move</span>
+        <span><kbd>Shift</kbd> Sneak</span>
+        <span><kbd>E</kbd> Interact</span>
+      </div>
+      <div class="resolution-info" id="resolutionInfo">960 &times; 600 Canvas</div>
+    </footer>
+  </div>
+</body>
+</html>
